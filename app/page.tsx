@@ -975,6 +975,7 @@ export default function Home() {
       .replace(/ؤ/g, 'و')
       .replace(/ئ/g, 'ي')
       .replace(/ـ/g, '')
+      .replace(/[۞۩⌂۝۞]/g, '') // إزالة رموز المصحف الزخرفية
       .replace(/[^\u0600-\u06FF\s]/g, '')
       .replace(/\s+/g, ' ')
       .trim();
@@ -1004,10 +1005,10 @@ export default function Home() {
     }
 
     const recognition = new SpeechRecognition();
-    recognition.continuous = true;    // يستمر الاستماع دون توقف
-    recognition.interimResults = true; // يعرض النتائج فورياً
+    recognition.continuous = true;
+    recognition.interimResults = false; // على الموبايل interimResults=true يسبب مشاكل
     recognition.lang = 'ar-SA';
-    recognition.maxAlternatives = 3;
+    recognition.maxAlternatives = 5;
 
     recognition.onstart = () => {
       setIsHifzListening(true);
@@ -1644,7 +1645,7 @@ export default function Home() {
                         onClick={() => {
                           setExpandedTafsir(prev => ({...prev, [ayah.number]: !prev[ayah.number]}));
                         }}>
-                    {ayah.text.replace('بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ', '').trim()} 
+                    {ayah.text.replace('بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ', '').replace(/۞/g, '').replace(/۩/g, '').trim()} 
                     <span className="ayah-number mx-1 text-emerald-600 dark:text-emerald-400 select-none">
                       ﴿{ayah.numberInSurah}﴾
                     </span>
