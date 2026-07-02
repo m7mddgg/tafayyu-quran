@@ -2,7 +2,8 @@
 import { useEffect, useState, useRef } from 'react';
 import axios from 'axios';
 import { seerahData } from './data/seerah';
-import { requestForToken, onMessageListener } from '../lib/firebase';
+import { requestForToken, onMessageListener, db } from '../lib/firebase';
+import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 
 const normalizeArabicText = (text: string) => {
   if (!text) return '';
@@ -487,9 +488,17 @@ export default function Home() {
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
       requestForToken().then((token) => {
         if (token) {
-          // Here you would typically send this token to your backend 
-          // to store it in a database so your server can send pushes to it.
-          console.log("FCM Token Ready:", token);
+          // Save token and last active timestamp to Firestore
+          try {
+            const userRef = doc(db, 'users', token);
+            setDoc(userRef, {
+              token: token,
+              lastActive: serverTimestamp(),
+            }, { merge: true });
+            console.log("FCM Token saved to Firestore");
+          } catch (e) {
+            console.error("Error saving token to Firestore", e);
+          }
         }
       });
       
