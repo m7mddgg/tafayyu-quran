@@ -4,6 +4,7 @@ import axios from 'axios';
 import { seerahData } from './data/seerah';
 import { requestForToken, onMessageListener, db } from '../lib/firebase';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
+import html2canvas from 'html2canvas';
 
 const normalizeArabicText = (text: string) => {
   if (!text) return '';
@@ -51,6 +52,27 @@ const RECITERS = [
 
 const PrayerCountdown = ({ prayerTimes }: { prayerTimes: any }) => {
   const [nextPrayer, setNextPrayer] = useState<{ name: string; remaining: string } | null>(null);
+  const [adhanEnabled, setAdhanEnabled] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    setAdhanEnabled(localStorage.getItem('adhan_enabled') === '1');
+    audioRef.current = new Audio('https://server11.mp3quran.net/adhan/Abdulbasit.mp3');
+  }, []);
+
+  const toggleAdhan = () => {
+    const newState = !adhanEnabled;
+    setAdhanEnabled(newState);
+    localStorage.setItem('adhan_enabled', newState ? '1' : '0');
+    if (newState) {
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission !== 'granted') {
+        Notification.requestPermission();
+      }
+      if (audioRef.current) {
+        audioRef.current.load();
+      }
+    }
+  };
 
   useEffect(() => {
     if (!prayerTimes) return;
@@ -93,6 +115,13 @@ const PrayerCountdown = ({ prayerTimes }: { prayerTimes: any }) => {
 
       const remainingStr = `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
       setNextPrayer({ name: next.name, remaining: remainingStr });
+
+      if (remainingStr === '00:00:00' && localStorage.getItem('adhan_enabled') === '1') {
+        if (audioRef.current) audioRef.current.play().catch(e => console.error(e));
+        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+           new Notification('حَيَّ عَلَى الصَّلَاةِ', { body: `حان الآن موعد صلاة ${next.name}`, icon: '/icon.png', dir: 'rtl' });
+        }
+      }
     };
 
     calculate();
@@ -103,7 +132,14 @@ const PrayerCountdown = ({ prayerTimes }: { prayerTimes: any }) => {
   if (!nextPrayer) return null;
 
   return (
-    <div className="bg-gradient-to-l from-teal-600 to-emerald-500 text-white p-6 rounded-3xl shadow-xl mb-8 flex flex-col items-center justify-center transform transition hover:scale-[1.01]">
+    <div className="bg-gradient-to-l from-teal-600 to-emerald-500 text-white p-6 rounded-3xl shadow-xl mb-8 flex flex-col items-center justify-center transform transition hover:scale-[1.01] relative">
+      <button 
+        onClick={toggleAdhan}
+        className={`absolute top-4 left-4 p-2 rounded-full backdrop-blur-md border transition-all ${adhanEnabled ? 'bg-emerald-400/30 border-emerald-300/50' : 'bg-black/10 border-white/10 opacity-70 hover:opacity-100'}`}
+        title={adhanEnabled ? 'إيقاف تنبيه الأذان' : 'تفعيل تنبيه الأذان'}
+      >
+        <span className="text-xl">{adhanEnabled ? '🔔' : '🔕'}</span>
+      </button>
       <p className="text-xl md:text-2xl opacity-90 mb-2 font-semibold text-teal-50">متبقي على صلاة {nextPrayer.name}</p>
       <p className="text-5xl md:text-7xl font-bold font-mono tracking-widest dir-ltr drop-shadow-md">{nextPrayer.remaining}</p>
     </div>
@@ -128,9 +164,81 @@ export default function Home() {
   const [isLoadingPage, setIsLoadingPage] = useState(false);
   const [expandedTafsir, setExpandedTafsir] = useState<Record<number, boolean>>({});
   const [showTranslation, setShowTranslation] = useState(false);
+  const [sharingAyah, setSharingAyah] = useState<any | null>(null);
+  const sharingRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (sharingAyah && sharingRef.current) {
+      setTimeout(() => {
+        html2canvas(sharingRef.current!, { scale: 2, useCORS: true }).then(canvas => {
+          const imgData = canvas.toDataURL('image/png');
+          const link = document.createElement('a');
+          link.href = imgData;
+          link.download = `quran_ayah_${sharingAyah.number}.png`;
+          link.click();
+          setSharingAyah(null);
+        }).catch(err => {
+          console.error('Canvas error', err);
+          setSharingAyah(null);
+        });
+      }, 500); // Wait for render
+    }
+  }, [sharingAyah]);
 
   // حالات التنقل الرئيسية والأذكار والفتاوى
   const [activeSection, setActiveSection] = useState<string | null>(null);
+  const [downloadedSurahs, setDownloadedSurahs] = useState<number[]>([]);
+  const [isDownloading, setIsDownloading] = useState<Record<number, boolean>>({});
+
+  const checkDownloads = async () => {
+    if (!('caches' in window)) return;
+    try {
+      const cache = await caches.open('quran-audio');
+      const keys = await cache.keys();
+      const downloaded = keys
+        .map(req => req.url)
+        .filter(url => url.includes(selectedReciter.url))
+        .map(url => {
+           const match = url.match(/\/(\d{3})\.mp3/);
+           return match ? parseInt(match[1]) : -1;
+        })
+        .filter(id => id !== -1);
+      setDownloadedSurahs(downloaded);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const downloadAudio = async (surahNumber: number, url: string) => {
+    if (!('caches' in window)) return alert('متصفحك لا يدعم التحميل المباشر.');
+    setIsDownloading(prev => ({...prev, [surahNumber]: true}));
+    try {
+      const cache = await caches.open('quran-audio');
+      await cache.add(url);
+      await checkDownloads();
+    } catch (e) {
+      console.error(e);
+      alert('فشل التحميل، ربما بسبب مشكلة في الشبكة.');
+    } finally {
+      setIsDownloading(prev => ({...prev, [surahNumber]: false}));
+    }
+  };
+
+  const [readingHistory, setReadingHistory] = useState<Record<string, number>>({});
+  
+  useEffect(() => {
+    const history = JSON.parse(localStorage.getItem('reading_history') || '{}');
+    setReadingHistory(history);
+  }, []);
+
+  const updateReadingHistory = (pages: number) => {
+    const today = new Date().toISOString().split('T')[0];
+    setReadingHistory(prev => {
+      const updated = { ...prev, [today]: (prev[today] || 0) + pages };
+      localStorage.setItem('reading_history', JSON.stringify(updated));
+      return updated;
+    });
+  };
   const [adhkarData, setAdhkarData] = useState<any[]>([]);
   const [selectedAdhkarCategory, setSelectedAdhkarCategory] = useState<string | null>(null);
   const [adhkarCounts, setAdhkarCounts] = useState<Record<string, number>>({});
@@ -138,6 +246,42 @@ export default function Home() {
   const [fatawaData, setFatawaData] = useState<any[]>([]);
   const [selectedFatawaCategory, setSelectedFatawaCategory] = useState<string | null>(null);
   const [expandedFatawa, setExpandedFatawa] = useState<Record<number, boolean>>({});
+  
+  const duaaData = [
+    {
+      category: "أدعية للهم والحزن",
+      icon: "😢",
+      items: [
+        { text: "اللهم إني أعوذ بك من الهم والحزن، والعجز والكسل، والبخل والجبن، وضلع الدين، وغلبة الرجال.", reference: "رواه البخاري" },
+        { text: "لا إله إلا أنت سبحانك إني كنت من الظالمين.", reference: "سورة الأنبياء 87" }
+      ]
+    },
+    {
+      category: "أدعية لطلب الرزق",
+      icon: "🤲",
+      items: [
+        { text: "اللهم اكفني بحلالك عن حرامك، وأغنني بفضلك عمن سواك.", reference: "رواه الترمذي" },
+        { text: "اللهم إني أسألك علماً نافعاً، ورزقاً طيباً، وعملاً متقبلاً.", reference: "رواه ابن ماجه" }
+      ]
+    },
+    {
+      category: "أدعية للامتحانات والدراسة",
+      icon: "📚",
+      items: [
+        { text: "رب اشرح لي صدري ويسر لي أمري واحلل عقدة من لساني يفقهوا قولي.", reference: "سورة طه 25-28" },
+        { text: "اللهم لا سهل إلا ما جعلته سهلاً، وأنت تجعل الحزن إذا شئت سهلاً.", reference: "صحيح ابن حبان" }
+      ]
+    },
+    {
+      category: "أدعية للشكر والحمد",
+      icon: "✨",
+      items: [
+        { text: "الحمد لله الذي بنعمته تتم الصالحات.", reference: "رواه ابن ماجه" },
+        { text: "اللهم ما أصبح بي من نعمة أو بأحد من خلقك فمنك وحدك لا شريك لك، فلك الحمد ولك الشكر.", reference: "رواه أبو داود" }
+      ]
+    }
+  ];
+  const [selectedDuaaCategory, setSelectedDuaaCategory] = useState<string | null>(null);
 
   // حالات بطاقة السورة
   const [surahInfoData, setSurahInfoData] = useState<Record<number, string>>({});
@@ -567,6 +711,10 @@ export default function Home() {
     }
   };
 
+  useEffect(() => {
+    checkDownloads();
+  }, [selectedReciter]);
+
   const startHifzPlan = (days: number) => {
     setHifzGoal(days);
     setHifzStartDate(new Date().toISOString());
@@ -883,10 +1031,43 @@ export default function Home() {
             </span>
           </div>
         </div>
-        <div className="w-full bg-gray-100 dark:bg-gray-700 rounded-full h-3 mb-2 overflow-hidden border border-gray-200 dark:border-gray-600">
-          <div className="bg-gradient-to-r from-emerald-400 to-emerald-600 h-3 rounded-full transition-all duration-1000" style={{ width: `${progressPercent}%` }}></div>
+        <div className="flex items-center gap-3 mb-4">
+            <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden flex-1 relative">
+              <div 
+                className={`h-full transition-all duration-1000 ${isBehind ? 'bg-amber-500' : 'bg-emerald-500'}`} 
+                style={{ width: `${progressPercent}%` }}
+              ></div>
+            </div>
+            <span className="font-bold text-gray-800 dark:text-gray-100">{Math.round(progressPercent)}%</span>
         </div>
-        <span className="text-xs text-gray-500 font-bold">{progressPercent.toFixed(1)}% اكتمل</span>
+        {isBehind && (
+            <p className="text-amber-600 dark:text-amber-400 text-sm mt-3 flex items-center justify-center gap-2">
+              <span>⚠️</span> يبدو أنك متأخر عن الخطة بمقدار {targetPages - readPages.length} صفحة. يمكنك تعويضها!
+            </p>
+        )}
+
+        {/* Reading Chart */}
+        <div className="mt-8 border-t border-emerald-100 dark:border-gray-700 pt-6">
+          <h3 className="font-bold text-gray-700 dark:text-gray-300 mb-4 text-center">نشاط القراءة (آخر 7 أيام)</h3>
+          <div className="flex items-end justify-center gap-2 h-32">
+            {[6,5,4,3,2,1,0].map(offset => {
+              const d = new Date();
+              d.setDate(d.getDate() - offset);
+              const dateStr = d.toISOString().split('T')[0];
+              const pages = readingHistory[dateStr] || 0;
+              const height = Math.min((pages / 10) * 100, 100) + '%';
+              return (
+                <div key={dateStr} className="flex flex-col items-center flex-1">
+                  <div className="w-full bg-emerald-100 dark:bg-gray-700 rounded-t-sm flex items-end justify-center h-full group relative">
+                    <div className="w-full bg-emerald-500 dark:bg-emerald-400 rounded-t-sm transition-all" style={{ height: pages > 0 ? height : '2px' }}></div>
+                    {pages > 0 && <span className="absolute -top-6 text-xs font-bold text-emerald-700 dark:text-emerald-300 opacity-0 group-hover:opacity-100 transition-opacity">{pages}</span>}
+                  </div>
+                  <span className="text-[10px] mt-1 text-gray-500">{d.toLocaleDateString('ar-EG', { weekday: 'narrow' })}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </div>
     );
   };
@@ -905,7 +1086,8 @@ export default function Home() {
     if (!readPages.includes(page)) {
       const updated = [...readPages, page];
       setReadPages(updated);
-      localStorage.setItem('readPages', JSON.stringify(updated));
+      localStorage.setItem('khatmah_pages', JSON.stringify(updated));
+      updateReadingHistory(1);
     }
   };
 
@@ -942,7 +1124,10 @@ export default function Home() {
 
   // دوال التقليب
   const nextPage = () => {
-    if (currentPage !== null && currentPage < 604) loadPage(currentPage + 1);
+    if (currentPage && currentPage < 604) {
+      loadPage(currentPage + 1);
+      updateReadingHistory(1);
+    }
   };
 
   const prevPage = () => {
@@ -1903,7 +2088,12 @@ export default function Home() {
                   {/* بطاقة التفسير */}
                   {expandedTafsir[ayah.number] && ayah.tafsir && (
                     <div className="block my-3 mx-auto w-full text-right p-4 rounded-lg bg-amber-50 dark:bg-gray-700 border border-amber-200 dark:border-amber-600 shadow-sm" style={{ textAlign: 'right' }}>
-                      <p className="text-xs font-bold text-amber-700 dark:text-amber-400 mb-2">📖 التفسير الميسر</p>
+                      <div className="flex justify-between items-center mb-2">
+                        <p className="text-xs font-bold text-amber-700 dark:text-amber-400">📖 التفسير الميسر</p>
+                        <button onClick={() => setSharingAyah(ayah)} className="px-3 py-1 bg-amber-200 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300 text-xs font-bold rounded-lg hover:bg-amber-300 transition shadow-sm">
+                          🖼️ مشاركة كصورة
+                        </button>
+                      </div>
                       <p className="text-base leading-8 text-gray-800 dark:text-gray-200 font-sans">{ayah.tafsir}</p>
                     </div>
                   )}
@@ -2138,6 +2328,18 @@ export default function Home() {
                 </div>
               <h2 className="text-xl font-bold text-rose-700 dark:text-rose-400 mb-2">السيرة النبوية</h2>
               <p className="text-gray-500 dark:text-gray-400 text-sm">حياة ومسيرة النبي ﷺ</p>
+            </button>
+
+            {/* كارت أدعية وحالات */}
+            <button
+              onClick={() => setActiveSection('duaa')}
+              className="group bg-white dark:bg-gray-800 border-2 border-blue-200 dark:border-blue-800 rounded-2xl p-8 shadow-lg hover:shadow-2xl hover:scale-[1.03] transition-all duration-300 text-center cursor-pointer"
+            >
+              <div className="bg-blue-100 dark:bg-blue-900/50 w-20 h-20 mx-auto rounded-full flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
+                  <span className="text-4xl text-blue-600 dark:text-blue-400">🤲</span>
+                </div>
+              <h2 className="text-xl font-bold text-blue-700 dark:text-blue-400 mb-2">أدعية وحالات</h2>
+              <p className="text-gray-500 dark:text-gray-400 text-sm">أدعية تناسب شعورك</p>
             </button>
 
             {/* كارت مواقيت الصلاة */}
@@ -2493,6 +2695,61 @@ export default function Home() {
   }
 
   // --------------------------------------------------------
+  // قسم أدعية وحالات
+  // --------------------------------------------------------
+  if (activeSection === 'duaa') {
+    return (
+      <main className={`p-6 md:p-8 min-h-screen text-right bg-gradient-to-b from-blue-50 to-white dark:from-gray-900 dark:to-gray-800 dark:text-gray-100 ${theme === 'dark' ? 'dark' : ''} ${theme === 'sepia' ? 'theme-sepia' : ''}`}  dir="rtl">
+        {/* الهيدر */}
+        <div className="flex justify-between items-center mb-8 bg-white dark:bg-gray-800 p-4 md:p-6 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700">
+          <button onClick={() => setActiveSection(null)} className="bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 text-gray-800 dark:text-gray-200 px-5 py-2.5 rounded-xl font-bold transition flex items-center gap-2">
+            <span>➡️</span> عودة
+          </button>
+          <h1 className="text-2xl md:text-3xl font-bold text-blue-700 dark:text-blue-400 flex items-center gap-2">
+            أدعية وحالات <span className="text-3xl">🤲</span>
+          </h1>
+          <button onClick={cycleTheme} className="bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100 px-4 py-2 rounded-xl font-bold transition">
+            {theme === 'dark' ? '🌙' : theme === 'sepia' ? '📜' : '☀️'}
+          </button>
+        </div>
+
+        {selectedDuaaCategory ? (
+          <div>
+            <button onClick={() => setSelectedDuaaCategory(null)} className="mb-6 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 px-4 py-2 rounded-lg font-bold shadow-sm transition hover:bg-gray-50 dark:hover:bg-gray-700">
+              🔙 رجوع للتصنيفات
+            </button>
+            <h2 className="text-2xl font-bold text-blue-800 dark:text-blue-300 mb-6 flex items-center gap-3">
+              {duaaData.find(d => d.category === selectedDuaaCategory)?.icon} {selectedDuaaCategory}
+            </h2>
+            <div className="space-y-4">
+              {duaaData.find(d => d.category === selectedDuaaCategory)?.items.map((item, idx) => (
+                <div key={idx} className="bg-white dark:bg-gray-800 p-6 rounded-2xl shadow-sm border border-blue-100 dark:border-blue-900/30">
+                  <p className="text-xl leading-loose font-quran text-gray-800 dark:text-gray-100 mb-4">{item.text}</p>
+                  <p className="text-sm font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20 inline-block px-3 py-1 rounded-full">{item.reference}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {duaaData.map((cat, idx) => (
+              <div 
+                key={idx} 
+                onClick={() => setSelectedDuaaCategory(cat.category)}
+                className="bg-white dark:bg-gray-800 border-2 border-transparent hover:border-blue-300 dark:hover:border-blue-700 p-8 rounded-2xl shadow-sm hover:shadow-lg transition cursor-pointer text-center group"
+              >
+                <div className="text-5xl mb-4 group-hover:scale-110 transition-transform">{cat.icon}</div>
+                <h3 className="text-xl font-bold text-blue-800 dark:text-blue-300">{cat.category}</h3>
+                <p className="text-sm text-gray-500 dark:text-gray-400 mt-2">{cat.items.length} أدعية</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </main>
+    );
+  }
+
+  // --------------------------------------------------------
   // قسم السيرة النبوية العطرة
   // --------------------------------------------------------
   if (activeSection === 'seerah') {
@@ -2741,12 +2998,6 @@ export default function Home() {
 
                 {/* Actions */}
                 <div className="w-full md:w-auto flex flex-col sm:flex-row items-center gap-4">
-                  <button 
-                    onClick={() => setSelectedSurah(surah)}
-                    className="w-full sm:w-auto px-6 py-2.5 bg-emerald-100 hover:bg-emerald-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-emerald-800 dark:text-emerald-300 font-bold rounded-full transition flex items-center justify-center gap-2 shadow-sm"
-                  >
-                    <span>📖</span> قراءة
-                  </button>
                   <div className="w-full sm:w-64 bg-gray-50 dark:bg-gray-900 rounded-full overflow-hidden border border-gray-200 dark:border-gray-700">
                     <audio
                       controls
@@ -2761,6 +3012,26 @@ export default function Home() {
                       src={`${selectedReciter.url}/${String(surah.number).padStart(3, '0')}.mp3`}
                     />
                   </div>
+                  {downloadedSurahs.includes(surah.number) ? (
+                    <span className="text-emerald-500 font-bold flex items-center gap-1" title="محملة للاستماع بدون إنترنت">
+                       ✅ محملة
+                    </span>
+                  ) : (
+                    <button 
+                      onClick={() => downloadAudio(surah.number, `${selectedReciter.url}/${String(surah.number).padStart(3, '0')}.mp3`)}
+                      disabled={isDownloading[surah.number]}
+                      className="text-gray-500 hover:text-emerald-600 font-bold transition disabled:opacity-50"
+                      title="تحميل للاستماع بدون إنترنت"
+                    >
+                      {isDownloading[surah.number] ? '⏳ جاري...' : '📥 تحميل'}
+                    </button>
+                  )}
+                  <button 
+                    onClick={() => setSelectedSurah(surah)}
+                    className="w-full sm:w-auto px-6 py-2.5 bg-emerald-100 hover:bg-emerald-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-emerald-800 dark:text-emerald-300 font-bold rounded-full transition flex items-center justify-center gap-2 shadow-sm"
+                  >
+                    <span>📖</span> قراءة
+                  </button>
                 </div>
               </div>
             ))}
@@ -2810,6 +3081,19 @@ export default function Home() {
         </div>
       )}
 
+      {sharingAyah && (
+        <div style={{ position: 'absolute', top: '-9999px', left: '-9999px' }}>
+          <div ref={sharingRef} className="w-[600px] p-10 bg-gradient-to-br from-emerald-50 to-white text-center rounded-[3rem] shadow-2xl border-4 border-emerald-100 flex flex-col items-center justify-center" dir="rtl">
+            <h2 className="text-2xl font-bold text-emerald-800 mb-6 font-sans">سورة {sharingAyah.surah?.name || ''} - آية {sharingAyah.numberInSurah}</h2>
+            <p className="text-4xl font-quran text-gray-900 leading-loose mb-8">﴿ {sharingAyah.text.replace('بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ', '')} ﴾</p>
+            <div className="w-full h-px bg-emerald-200 mb-8"></div>
+            <p className="text-xl text-gray-700 leading-relaxed font-sans mb-8">"{sharingAyah.tafsir}"</p>
+            <div className="mt-4 pt-4 border-t border-emerald-100 w-full">
+              <p className="text-emerald-600 font-bold text-sm">تم الإنشاء بواسطة تطبيق تفيُّؤ 🌿</p>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
