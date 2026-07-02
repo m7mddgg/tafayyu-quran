@@ -219,6 +219,10 @@ export default function Home() {
   const [dailyStreak, setDailyStreak] = useState(0);
   const [hijriDate, setHijriDate] = useState<string>('');
 
+  // PWA Update State
+  const [showUpdateBanner, setShowUpdateBanner] = useState(false);
+  const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
+
   // جلب قائمة السور والأذكار ومعرفة الصفحة المحفوظة والوضع الداكن والقارئ المفضل وتتبع الختمة والمفضلة عند فتح الموقع
   useEffect(() => {
     const savedReciter = localStorage.getItem('reciter_id');
@@ -427,6 +431,51 @@ export default function Home() {
       setShowInstallPrompt(false);
     }
     setDeferredPrompt(null);
+  };
+
+  // PWA Update Detection
+  useEffect(() => {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistration().then((reg) => {
+        if (!reg) return;
+
+        // If there's already a waiting worker
+        if (reg.waiting) {
+          setWaitingWorker(reg.waiting);
+          setShowUpdateBanner(true);
+        }
+
+        // Listen for new updates
+        reg.addEventListener('updatefound', () => {
+          const newWorker = reg.installing;
+          if (!newWorker) return;
+
+          newWorker.addEventListener('statechange', () => {
+            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+              // New version available
+              setWaitingWorker(newWorker);
+              setShowUpdateBanner(true);
+            }
+          });
+        });
+      });
+
+      // Listen for controller change (means the new SW took over)
+      let refreshing = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!refreshing) {
+          refreshing = true;
+          window.location.reload();
+        }
+      });
+    }
+  }, []);
+
+  const handleUpdateApp = () => {
+    if (waitingWorker) {
+      waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+    }
+    setShowUpdateBanner(false);
   };
 
   const applyTheme = (newTheme: string) => {
@@ -1744,6 +1793,35 @@ export default function Home() {
   if (!activeSection) {
     return (
       <main className={`min-h-screen bg-gradient-to-br from-emerald-50 via-white to-amber-50 dark:from-gray-900 dark:via-gray-800 dark:to-gray-900 flex items-center justify-center p-6 ${theme === 'dark' ? 'dark' : ''} ${theme === 'sepia' ? 'theme-sepia' : ''}`}  dir="rtl">
+        {/* بانر التحديث */}
+        {showUpdateBanner && (
+          <div className="fixed top-0 left-0 right-0 z-[200] bg-gradient-to-r from-sky-600 to-emerald-600 text-white p-4 shadow-lg animate-fade-in">
+            <div className="max-w-4xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="text-2xl">🔄</span>
+                <div className="text-right">
+                  <h3 className="font-bold text-lg">تحديث جديد متاح!</h3>
+                  <p className="text-sm text-white/80">تم إضافة ميزات وتحسينات جديدة للتطبيق</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button 
+                  onClick={handleUpdateApp}
+                  className="bg-white text-emerald-700 px-6 py-2.5 rounded-xl font-bold transition shadow-md hover:bg-gray-100"
+                >
+                  تحديث الآن
+                </button>
+                <button 
+                  onClick={() => setShowUpdateBanner(false)}
+                  className="px-4 py-2.5 text-white/80 hover:text-white hover:bg-white/10 rounded-xl transition font-bold"
+                >
+                  لاحقاً
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="max-w-4xl w-full mx-auto text-center">
           <h1 className="text-5xl md:text-7xl font-bold text-emerald-700 dark:text-emerald-400 mb-2 leading-tight font-quran">تَفَيُّؤ</h1>
           <p className="text-base md:text-lg text-emerald-600/70 dark:text-emerald-500/70 mb-1 font-quran">﷽</p>
