@@ -2,6 +2,7 @@
 import { useEffect, useState, useRef } from 'react';
 import axios from 'axios';
 import { seerahData } from './data/seerah';
+import { requestForToken, onMessageListener } from '../lib/firebase';
 
 const normalizeArabicText = (text: string) => {
   if (!text) return '';
@@ -477,6 +478,37 @@ export default function Home() {
     }
     setShowUpdateBanner(false);
   };
+
+  // --------------------------------------------------------
+  // Firebase Push Notifications (Client-side Receiver)
+  // --------------------------------------------------------
+  useEffect(() => {
+    // Request permission and get token
+    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+      requestForToken().then((token) => {
+        if (token) {
+          // Here you would typically send this token to your backend 
+          // to store it in a database so your server can send pushes to it.
+          console.log("FCM Token Ready:", token);
+        }
+      });
+      
+      // Listen for foreground messages
+      onMessageListener()
+        .then((payload: any) => {
+          console.log("Foreground push notification received:", payload);
+          // Show local notification if the browser permits
+          if (Notification.permission === 'granted') {
+            new Notification(payload?.notification?.title || 'تفيُّؤ', {
+              body: payload?.notification?.body || 'لديك إشعار جديد.',
+              icon: '/icon.png',
+              dir: 'rtl'
+            });
+          }
+        })
+        .catch((err) => console.log('failed: ', err));
+    }
+  }, []);
 
   const applyTheme = (newTheme: string) => {
     if (typeof document !== 'undefined') {
@@ -1300,7 +1332,6 @@ export default function Home() {
         setPrayerError("لم نتمكن من تحديد موقعك. يرجى السماح بصلاحية الموقع الجغرافي.");
         setIsLoadingPrayer(false);
       }
-    );
     );
   };
 
