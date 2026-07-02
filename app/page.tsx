@@ -146,29 +146,6 @@ const PrayerCountdown = ({ prayerTimes }: { prayerTimes: any }) => {
   );
 };
 
-const BottomNav = ({ activeSection, setActiveSection, theme }: any) => {
-  return (
-    <div className="fixed bottom-4 left-4 right-4 bg-white/90 dark:bg-gray-800/90 backdrop-blur-md rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 flex justify-around p-3 z-50">
-      <button onClick={() => setActiveSection(null)} className={`flex flex-col items-center transition-colors ${!activeSection ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-500 dark:text-gray-400 hover:text-emerald-500'}`}>
-        <span className="text-xl md:text-2xl mb-1">🏠</span>
-        <span className="text-[10px] md:text-xs font-bold">الرئيسية</span>
-      </button>
-      <button onClick={() => setActiveSection('quran')} className={`flex flex-col items-center transition-colors ${activeSection === 'quran' ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-500 dark:text-gray-400 hover:text-emerald-500'}`}>
-        <span className="text-xl md:text-2xl mb-1">📖</span>
-        <span className="text-[10px] md:text-xs font-bold">القرآن</span>
-      </button>
-      <button onClick={() => setActiveSection('adhkar')} className={`flex flex-col items-center transition-colors ${activeSection === 'adhkar' ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500 dark:text-gray-400 hover:text-amber-500'}`}>
-        <span className="text-xl md:text-2xl mb-1">📿</span>
-        <span className="text-[10px] md:text-xs font-bold">الأذكار</span>
-      </button>
-      <button onClick={() => setActiveSection('hifz')} className={`flex flex-col items-center transition-colors ${activeSection === 'hifz' ? 'text-indigo-600 dark:text-indigo-400' : 'text-gray-500 dark:text-gray-400 hover:text-indigo-500'}`}>
-        <span className="text-xl md:text-2xl mb-1">🎙️</span>
-        <span className="text-[10px] md:text-xs font-bold">التحفيظ</span>
-      </button>
-    </div>
-  );
-};
-
 export default function Home() {
   const [surahs, setSurahs] = useState<any[]>([]);
   const [currentPage, setCurrentPage] = useState<number | null>(null);
@@ -209,7 +186,37 @@ export default function Home() {
   }, [sharingAyah]);
 
   // حالات التنقل الرئيسية والأذكار والفتاوى
-  const [activeSection, setActiveSection] = useState<string | null>(null);
+  const [activeSection, _setActiveSection] = useState<string | null>(null);
+
+  const setActiveSection = (section: string | null) => {
+    _setActiveSection(section);
+    if (typeof window !== 'undefined') {
+      if (section) {
+        window.history.pushState({ section }, '', `#${section}`);
+      } else {
+        window.history.pushState(null, '', window.location.pathname);
+      }
+    }
+  };
+
+  useEffect(() => {
+    const handlePopState = (e: PopStateEvent) => {
+      if (e.state && e.state.section) {
+        _setActiveSection(e.state.section);
+      } else {
+        const hash = window.location.hash.substring(1);
+        _setActiveSection(hash || null);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    
+    // Initial load
+    if (typeof window !== 'undefined' && window.location.hash) {
+      _setActiveSection(window.location.hash.substring(1));
+    }
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   const [downloadedSurahs, setDownloadedSurahs] = useState<number[]>([]);
   const [isDownloading, setIsDownloading] = useState<Record<number, boolean>>({});
 
@@ -1733,7 +1740,6 @@ export default function Home() {
             </div>
           )}
         </div>
-        <BottomNav activeSection={activeSection} setActiveSection={setActiveSection} theme={theme} />
       </main>
     );
   }
@@ -1826,7 +1832,6 @@ export default function Home() {
             </div>
           )}
         </div>
-        <BottomNav activeSection={activeSection} setActiveSection={setActiveSection} theme={theme} />
       </main>
     );
   }
@@ -1898,7 +1903,6 @@ export default function Home() {
             </div>
           )}
         </div>
-        <BottomNav activeSection={activeSection} setActiveSection={setActiveSection} theme={theme} />
       </main>
     );
   }
@@ -2199,7 +2203,6 @@ export default function Home() {
             </div>
 
         </div>
-        <BottomNav activeSection={activeSection} setActiveSection={setActiveSection} theme={theme} />
       </main>
     );
   }
@@ -2419,7 +2422,6 @@ export default function Home() {
           )}
 
         </div>
-        <BottomNav activeSection={activeSection} setActiveSection={setActiveSection} theme={theme} />
       </main>
     );
   }
@@ -2438,7 +2440,6 @@ export default function Home() {
               </div>
               {renderHifzSection()}
            </div>
-          <BottomNav activeSection={activeSection} setActiveSection={setActiveSection} theme={theme} />
       </main>
       );
   }
@@ -2504,7 +2505,6 @@ export default function Home() {
             })}
           </div>
         </div>
-        <BottomNav activeSection={activeSection} setActiveSection={setActiveSection} theme={theme} />
       </main>
     );
   }
@@ -2550,7 +2550,6 @@ export default function Home() {
             </div>
           )}
         </div>
-        <BottomNav activeSection={activeSection} setActiveSection={setActiveSection} theme={theme} />
       </main>
     );
   }
@@ -2626,7 +2625,6 @@ export default function Home() {
             </div>
           </div>
         </div>
-        <BottomNav activeSection={activeSection} setActiveSection={setActiveSection} theme={theme} />
       </main>
     );
   }
@@ -2681,7 +2679,6 @@ export default function Home() {
               ))}
             </div>
           </div>
-          <BottomNav activeSection={activeSection} setActiveSection={setActiveSection} theme={theme} />
       </main>
       );
     }
@@ -2723,7 +2720,6 @@ export default function Home() {
             </div>
           )}
         </div>
-        <BottomNav activeSection={activeSection} setActiveSection={setActiveSection} theme={theme} />
       </main>
     );
   }
@@ -2779,7 +2775,6 @@ export default function Home() {
             ))}
           </div>
         )}
-        <BottomNav activeSection={activeSection} setActiveSection={setActiveSection} theme={theme} />
       </main>
     );
   }
@@ -2835,7 +2830,6 @@ export default function Home() {
           </div>
 
         </div>
-        <BottomNav activeSection={activeSection} setActiveSection={setActiveSection} theme={theme} />
       </main>
     );
   }
@@ -3130,7 +3124,6 @@ export default function Home() {
           </div>
         </div>
       )}
-      <BottomNav activeSection={activeSection} setActiveSection={setActiveSection} theme={theme} />
       </main>
   );
 }
