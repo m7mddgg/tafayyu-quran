@@ -1301,6 +1301,74 @@ export default function Home() {
         setIsLoadingPrayer(false);
       }
     );
+    );
+  };
+
+  // دالة تشغيل القبلة
+  const initQibla = () => {
+    setActiveSection('qibla');
+    if (showQibla) return;
+    
+    setPrayerError(null);
+    setIsLoadingPrayer(true);
+
+    if (!navigator.geolocation) {
+      setPrayerError("متصفحك لا يدعم تحديد الموقع.");
+      setIsLoadingPrayer(false);
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const { latitude, longitude } = position.coords;
+        setUserCoords({ lat: latitude, lng: longitude });
+        
+        // حساب زاوية القبلة
+        const kaabaLat = 21.422487;
+        const kaabaLng = 39.826206;
+        const lat1 = latitude * Math.PI / 180;
+        const lat2 = kaabaLat * Math.PI / 180;
+        const dLng = (kaabaLng - longitude) * Math.PI / 180;
+
+        const y = Math.sin(dLng) * Math.cos(lat2);
+        const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+        let brng = Math.atan2(y, x);
+        brng = brng * 180 / Math.PI;
+        setQiblaAngle((brng + 360) % 360);
+        setShowQibla(true);
+        setIsLoadingPrayer(false);
+
+        // تفعيل البوصلة
+        if (typeof (DeviceOrientationEvent as any).requestPermission === 'function') {
+          (DeviceOrientationEvent as any).requestPermission()
+            .then((permissionState: string) => {
+              if (permissionState === 'granted') {
+                window.addEventListener('deviceorientation', handleOrientation);
+              } else {
+                setPrayerError("تم رفض صلاحية البوصلة.");
+              }
+            })
+            .catch(console.error);
+        } else {
+          window.addEventListener('deviceorientationabsolute', handleOrientation);
+          window.addEventListener('deviceorientation', handleOrientation);
+        }
+      },
+      () => {
+        setPrayerError("لم نتمكن من تحديد موقعك.");
+        setIsLoadingPrayer(false);
+      }
+    );
+  };
+
+  const handleOrientation = (event: any) => {
+    let alpha = event.alpha;
+    let webkitAlpha = event.webkitCompassHeading;
+    if (webkitAlpha) {
+      setDeviceHeading(webkitAlpha);
+    } else if (alpha) {
+      setDeviceHeading(360 - alpha);
+    }
   };
 
   // دالة اختيار فئة أذكار وتهيئة العداد
@@ -1414,6 +1482,98 @@ export default function Home() {
                   )}
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+      </main>
+    );
+  }
+
+  // --------------------------------------------------------
+  if (activeSection === 'qibla') {
+    return (
+      <main className={`p-6 md:p-8 min-h-screen text-right bg-gradient-to-b from-indigo-50 to-white dark:from-gray-900 dark:to-gray-800 dark:text-gray-100 ${theme === 'dark' ? 'dark' : ''} ${theme === 'sepia' ? 'theme-sepia' : ''}`} dir="rtl">
+        <div className="max-w-4xl mx-auto">
+          {/* شريط التحكم */}
+          <div className="flex flex-wrap justify-between items-center mb-8 gap-3 bg-white/50 dark:bg-gray-800/50 p-4 rounded-2xl backdrop-blur-sm border border-indigo-100 dark:border-indigo-900">
+            <button onClick={goToLanding} className="bg-indigo-100 dark:bg-indigo-900 hover:bg-indigo-200 dark:hover:bg-indigo-800 text-indigo-800 dark:text-indigo-200 px-5 py-2.5 rounded-xl font-bold transition flex items-center gap-2">
+              <span>🏠</span> العودة للرئيسية
+            </button>
+            <h1 className="text-3xl md:text-4xl font-bold text-indigo-700 dark:text-indigo-400">اتجاه القبلة</h1>
+            <button onClick={cycleTheme} className="bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100 px-4 py-2 rounded-xl font-bold transition">
+              {theme === 'dark' ? '💡 نهار' : theme === 'sepia' ? '🌙 داكن' : '📜 كلاسيك'}
+            </button>
+          </div>
+
+          {isLoadingPrayer && (
+            <div className="flex flex-col items-center justify-center py-20">
+              <div className="animate-spin rounded-full h-16 w-16 border-t-4 border-b-4 border-indigo-600 mb-4"></div>
+              <p className="text-xl text-indigo-700 dark:text-indigo-400 font-bold">جاري تحديد موقعك وتجهيز البوصلة...</p>
+            </div>
+          )}
+
+          {prayerError && (
+            <div className="bg-red-50 dark:bg-red-900/30 p-8 rounded-3xl text-center border border-red-200 dark:border-red-800">
+              <div className="text-5xl mb-4">📍</div>
+              <h2 className="text-2xl font-bold text-red-700 dark:text-red-400 mb-3">{prayerError}</h2>
+              <button onClick={initQibla} className="mt-4 px-6 py-2.5 bg-red-600 text-white rounded-xl font-bold hover:bg-red-700 transition shadow-md">
+                إعادة المحاولة
+              </button>
+            </div>
+          )}
+
+          {showQibla && qiblaAngle !== null && (
+            <div className="flex flex-col items-center justify-center py-10">
+              <div className="bg-white dark:bg-gray-800 p-8 rounded-[3rem] shadow-2xl border border-indigo-100 dark:border-indigo-800 text-center relative w-full max-w-sm">
+                <h3 className="text-2xl font-bold text-indigo-800 dark:text-indigo-300 mb-6">بوصلة القبلة</h3>
+                <div className="relative w-64 h-64 mx-auto rounded-full border-4 border-indigo-50 dark:border-indigo-900/50 shadow-inner p-4 bg-gray-50 dark:bg-gray-900 flex items-center justify-center overflow-hidden">
+                  
+                  {/* إبرة البوصلة الدوارة (تشير للشمال دائماً باستخدام المستشعر) */}
+                  <div 
+                    className="absolute inset-0 transition-transform duration-300 ease-out"
+                    style={{ transform: `rotate(${-(deviceHeading || 0)}deg)` }}
+                  >
+                    <div className="w-full h-full flex flex-col items-center py-2">
+                      <span className="text-xl font-bold text-red-500">N</span>
+                      <div className="w-1 bg-red-500 h-1/2 rounded-t-full"></div>
+                      <div className="w-1 bg-gray-400 h-1/2 rounded-b-full"></div>
+                      <span className="text-xl font-bold text-gray-500">S</span>
+                    </div>
+                  </div>
+
+                  {/* مؤشر القبلة (ثابت بالنسبة لزاوية البوصلة) */}
+                  <div 
+                    className="absolute inset-0 transition-transform duration-300 ease-out"
+                    style={{ transform: `rotate(${qiblaAngle - (deviceHeading || 0)}deg)` }}
+                  >
+                    <div className="w-full h-full flex flex-col items-center py-6">
+                      <div className="text-4xl filter drop-shadow-md">🕋</div>
+                      <div className="w-1 h-1/2 border-l-2 border-dashed border-emerald-500 mt-2 opacity-50"></div>
+                    </div>
+                  </div>
+
+                  {/* مركز البوصلة */}
+                  <div className="absolute w-4 h-4 bg-indigo-600 rounded-full z-10 shadow-lg border-2 border-white"></div>
+                </div>
+
+                <div className="mt-8 space-y-2">
+                  <p className="text-gray-600 dark:text-gray-400">
+                    ضع الهاتف بشكل مسطح على الأرض للحصول على أدق نتيجة.
+                  </p>
+                  <div className="flex justify-around mt-4 bg-indigo-50 dark:bg-indigo-900/30 p-4 rounded-xl">
+                    <div className="text-center">
+                      <p className="text-xs text-indigo-500 font-bold mb-1">زاوية القبلة</p>
+                      <p className="text-xl font-mono text-indigo-800 dark:text-indigo-300">{Math.round(qiblaAngle)}°</p>
+                    </div>
+                    {deviceHeading !== null && (
+                      <div className="text-center border-r border-indigo-200 dark:border-indigo-800 pr-6">
+                        <p className="text-xs text-indigo-500 font-bold mb-1">اتجاه هاتفك</p>
+                        <p className="text-xl font-mono text-indigo-800 dark:text-indigo-300">{Math.round(deviceHeading)}°</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -1950,6 +2110,18 @@ export default function Home() {
                 </div>
               <h2 className="text-xl font-bold text-teal-700 dark:text-teal-400 mb-2">مواقيت الصلاة</h2>
               <p className="text-gray-500 dark:text-gray-400 text-sm">مواقيت دقيقة حسب موقعك</p>
+            </button>
+
+            {/* كارت القبلة */}
+            <button
+              onClick={initQibla}
+              className="group bg-white dark:bg-gray-800 border-2 border-indigo-200 dark:border-indigo-800 rounded-2xl p-8 shadow-lg hover:shadow-2xl hover:scale-[1.03] transition-all duration-300 text-center cursor-pointer"
+            >
+              <div className="bg-indigo-100 dark:bg-indigo-900/50 w-20 h-20 mx-auto rounded-full flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
+                  <span className="text-4xl text-indigo-600 dark:text-indigo-400">🧭</span>
+                </div>
+              <h2 className="text-xl font-bold text-indigo-700 dark:text-indigo-400 mb-2">اتجاه القبلة</h2>
+              <p className="text-gray-500 dark:text-gray-400 text-sm">بوصلة دقيقة لمعرفة القبلة</p>
             </button>
 
             {/* كارت السبحة الإلكترونية */}
