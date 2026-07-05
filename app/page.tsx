@@ -3051,7 +3051,6 @@ export default function Home() {
                           if (audios[i] !== e.target) audios[i].pause();
                         }
                       }}
-                      src={`${selectedReciter.url}/${String(surah.number).padStart(3, '0')}.mp3`}
                     />
                   </div>
                   {downloadedSurahs.includes(surah.number) ? (
