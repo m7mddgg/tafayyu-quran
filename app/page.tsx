@@ -43,12 +43,23 @@ const wordsMatch = (spoken: string, expected: string): boolean => {
 
 const RECITERS = [
   { id: 'yasser', name: 'ياسر الدوسري', url: 'https://server11.mp3quran.net/yasser' },
+  { id: 'yasser_yt', name: 'ياسر الدوسري (قراءات مؤثرة)', url: '/api/youtube?reciter=yasser_yt', isApi: true },
   { id: 'mishary', name: 'مشاري العفاسي', url: 'https://server8.mp3quran.net/afs' },
   { id: 'abdulbasit', name: 'عبد الباسط عبد الصمد', url: 'https://server7.mp3quran.net/basit' },
   { id: 'maher', name: 'ماهر المعيقلي', url: 'https://server12.mp3quran.net/maher' },
   { id: 'husary', name: 'محمود خليل الحصري', url: 'https://server13.mp3quran.net/husr' },
   { id: 'nuainy', name: 'أحمد نعينع', url: 'https://server11.mp3quran.net/ahmad_nu' },
+  { id: 'mustafa', name: 'مصطفى إسماعيل', url: 'https://server8.mp3quran.net/mustafa' },
+  { id: 'shahat', name: 'الشيخ محمود الشحات', url: '/api/youtube?reciter=shahat', isApi: true },
+  { id: 'shahat_yt', name: 'الشيخ محمود الشحات (يوتيوب)', url: '/api/youtube?reciter=shahat_yt', isApi: true },
 ];
+
+const getAudioUrl = (reciter: any, surahNumber: number, surahName: string) => {
+  if (reciter.isApi) {
+    return `${reciter.url}&surah=${surahNumber}&name=${encodeURIComponent(surahName)}`;
+  }
+  return `${reciter.url}/${String(surahNumber).padStart(3, '0')}.mp3`;
+};
 
 const PrayerCountdown = ({ prayerTimes }: { prayerTimes: any }) => {
   const [nextPrayer, setNextPrayer] = useState<{ name: string; remaining: string } | null>(null);
@@ -1986,7 +1997,7 @@ export default function Home() {
                               }, 100);
                             }
                           }}
-                          src={`${selectedReciter.url}/${String(activeAudioSurah).padStart(3, '0')}.mp3`}
+                          src={getAudioUrl(selectedReciter, activeAudioSurah, surahs.find(s=>s.number===activeAudioSurah)?.name || '')}
                         >
                           متصفحك لا يدعم تشغيل الصوت.
                         </audio>
@@ -3033,6 +3044,7 @@ export default function Home() {
                       controls
                       preload="none"
                       className="w-full h-11"
+                      src={getAudioUrl(selectedReciter, surah.number, surah.name)}
                       onPlay={(e) => {
                         const audios = document.getElementsByTagName('audio');
                         for (let i = 0; i < audios.length; i++) {
@@ -3048,7 +3060,7 @@ export default function Home() {
                     </span>
                   ) : (
                     <button 
-                      onClick={() => downloadAudio(surah.number, `${selectedReciter.url}/${String(surah.number).padStart(3, '0')}.mp3`)}
+                      onClick={() => downloadAudio(surah.number, getAudioUrl(selectedReciter, surah.number, surah.name))}
                       disabled={isDownloading[surah.number]}
                       className="text-gray-500 hover:text-emerald-600 font-bold transition disabled:opacity-50"
                       title="تحميل للاستماع بدون إنترنت"
