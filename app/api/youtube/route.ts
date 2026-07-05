@@ -33,13 +33,11 @@ export async function GET(req: Request) {
       }
     }
 
-    if (reciter === 'shahat' || reciter === 'shahat_yt') {
-      const isYoutube = reciter === 'shahat_yt';
-      const query = isYoutube 
-        ? `محمود الشحات أنور سورة ${surahName} تلاوة نادرة`
-        : `محمود الشحات أنور سورة ${surahName}`;
+    if (reciter === 'shahat_yt') {
+      // For YouTube/Rare recitations, search archive
+      const query = `محمود الشحات ${surahName}`;
 
-      const archiveSearch = await fetch(`https://archive.org/advancedsearch.php?q=${encodeURIComponent(query)}&fl[]=identifier&output=json`);
+      const archiveSearch = await fetch(`https://archive.org/advancedsearch.php?q=title:(${encodeURIComponent(query)})+AND+mediatype:audio&fl[]=identifier&output=json`);
       const archiveData = await archiveSearch.json();
       
       if (archiveData?.response?.docs?.length > 0) {
@@ -51,13 +49,16 @@ export async function GET(req: Request) {
         if (mp3File) {
           return NextResponse.redirect(`https://archive.org/download/${id}/${mp3File.name}`);
         }
+      } else {
+         // Fallback to the standard recitation if no rare one is found for this specific surah
+         return NextResponse.redirect(`https://archive.org/download/Mahmoud-Shahat-Anwar/${String(surahNum).padStart(3, '0')}.mp3`);
       }
     }
 
     // Default fallback if we can't find anything dynamically
-    return NextResponse.redirect('https://server8.mp3quran.net/afs/001.mp3');
+    return NextResponse.redirect(`https://server11.mp3quran.net/yasser/${String(surahNum).padStart(3, '0')}.mp3`);
   } catch (error) {
     console.error('Error fetching youtube/archive mp3:', error);
-    return NextResponse.redirect('https://server8.mp3quran.net/afs/001.mp3');
+    return NextResponse.redirect(`https://server11.mp3quran.net/yasser/${String(surahNum).padStart(3, '0')}.mp3`);
   }
 }

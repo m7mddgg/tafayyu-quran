@@ -50,7 +50,7 @@ const RECITERS = [
   { id: 'husary', name: 'محمود خليل الحصري', url: 'https://server13.mp3quran.net/husr' },
   { id: 'nuainy', name: 'أحمد نعينع', url: 'https://server11.mp3quran.net/ahmad_nu' },
   { id: 'mustafa', name: 'مصطفى إسماعيل', url: 'https://server8.mp3quran.net/mustafa' },
-  { id: 'shahat', name: 'الشيخ محمود الشحات', url: '/api/youtube?reciter=shahat', isApi: true },
+  { id: 'shahat', name: 'الشيخ محمود الشحات', url: 'https://archive.org/download/Mahmoud-Shahat-Anwar' },
   { id: 'shahat_yt', name: 'الشيخ محمود الشحات (يوتيوب)', url: '/api/youtube?reciter=shahat_yt', isApi: true },
 ];
 
