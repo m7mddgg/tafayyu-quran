@@ -2,6 +2,7 @@
 import { useEffect, useState, useRef } from 'react';
 import axios from 'axios';
 import { seerahData } from './data/seerah';
+import { learnData } from './data/learn';
 import { requestForToken, onMessageListener, db } from '../lib/firebase';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import html2canvas from 'html2canvas';
@@ -285,6 +286,8 @@ export default function Home() {
   const [fatawaData, setFatawaData] = useState<any[]>([]);
   const [selectedFatawaCategory, setSelectedFatawaCategory] = useState<string | null>(null);
   const [expandedFatawa, setExpandedFatawa] = useState<Record<number, boolean>>({});
+
+  const [selectedLearnCategory, setSelectedLearnCategory] = useState<string | null>(null);
   
   const duaaData = [
     {
@@ -2381,6 +2384,17 @@ export default function Home() {
               <p className="text-gray-500 dark:text-gray-400 text-sm">أدعية تناسب شعورك</p>
             </button>
 
+            {/* كارت تعلّم دينك */}
+            <button
+              onClick={() => setActiveSection('learn')}
+              className="group bg-white dark:bg-gray-800 border-2 border-fuchsia-200 dark:border-fuchsia-800 rounded-2xl p-8 shadow-lg hover:shadow-2xl hover:scale-[1.03] transition-all duration-300 text-center cursor-pointer"
+            >
+              <div className="bg-fuchsia-100 dark:bg-fuchsia-900/50 w-20 h-20 mx-auto rounded-full flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
+                  <span className="text-4xl text-fuchsia-600 dark:text-fuchsia-400">📚</span>
+                </div>
+              <h2 className="text-xl font-bold text-fuchsia-700 dark:text-fuchsia-400 mb-2">تعلّم دينك</h2>
+              <p className="text-gray-500 dark:text-gray-400 text-sm">أركان الإسلام والصلاة</p>
+            </button>
             {/* كارت مواقيت الصلاة */}
             <button
               onClick={fetchPrayerTimes}
@@ -2784,6 +2798,95 @@ export default function Home() {
             ))}
           </div>
         )}
+      </main>
+    );
+  }
+
+  // --------------------------------------------------------
+  // --------------------------------------------------------
+  // قسم تعلّم دينك
+  // --------------------------------------------------------
+  if (activeSection === 'learn') {
+    if (selectedLearnCategory) {
+      const categoryData = learnData.find((c: any) => c.category === selectedLearnCategory);
+      return (
+        <main className={`p-4 md:p-8 min-h-screen text-right bg-fuchsia-50 dark:bg-gray-900 dark:text-gray-100 ${theme === 'dark' ? 'dark' : ''} ${theme === 'sepia' ? 'theme-sepia' : ''}`}  dir="rtl">
+          <div className="max-w-4xl mx-auto">
+            <div className="sticky top-0 z-50 bg-white/95 dark:bg-gray-800/95 backdrop-blur-sm flex flex-wrap justify-between items-center mb-6 gap-3 p-4 rounded-xl shadow-sm border border-fuchsia-200 dark:border-fuchsia-700">
+              <button
+                onClick={() => setSelectedLearnCategory(null)}
+                className="flex items-center gap-2 px-4 py-2 bg-fuchsia-100 hover:bg-fuchsia-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-fuchsia-800 dark:text-fuchsia-300 rounded-lg transition font-bold"
+              >
+                <span>العودة للأقسام</span>
+              </button>
+              <div className="flex gap-2">
+                <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="p-2 bg-gray-100 dark:bg-gray-700 rounded-full hover:bg-gray-200 dark:hover:bg-gray-600 transition">
+                  {theme === 'dark' ? '☀️' : theme === 'sepia' ? '🌙' : '🌙'}
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-gray-800 p-6 md:p-8 rounded-2xl shadow-sm border border-fuchsia-100 dark:border-gray-700 mb-8">
+              <h2 className="text-2xl md:text-3xl font-bold text-fuchsia-700 dark:text-fuchsia-400 mb-6 border-b border-fuchsia-100 dark:border-gray-700 pb-4">
+                {selectedLearnCategory}
+              </h2>
+              <div className="grid gap-6">
+                {categoryData?.items.map((item: any, idx: number) => (
+                  <div key={idx} className="bg-fuchsia-50/50 dark:bg-gray-700/50 rounded-xl p-5 border border-fuchsia-100 dark:border-gray-600">
+                    <h3 className="text-xl font-bold text-fuchsia-800 dark:text-fuchsia-300 mb-3">{item.title}</h3>
+                    <p className="text-gray-700 dark:text-gray-300 leading-relaxed text-lg">{item.content}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </main>
+      );
+    }
+
+    return (
+      <main className={`p-6 md:p-8 min-h-screen text-right bg-gradient-to-b from-fuchsia-50 to-white dark:from-gray-900 dark:to-gray-800 dark:text-gray-100 ${theme === 'dark' ? 'dark' : ''} ${theme === 'sepia' ? 'theme-sepia' : ''}`}  dir="rtl">
+        <div className="max-w-6xl mx-auto">
+          <div className="flex flex-wrap justify-between items-center mb-8 gap-3">
+            <button
+              onClick={() => setActiveSection(null)}
+              className="flex items-center gap-2 px-5 py-2.5 bg-white dark:bg-gray-800 border-2 border-fuchsia-200 dark:border-fuchsia-800 hover:bg-fuchsia-50 dark:hover:bg-gray-700 text-fuchsia-800 dark:text-fuchsia-300 rounded-xl transition shadow-sm font-bold"
+            >
+              <span>الرئيسية</span>
+            </button>
+            <div className="flex items-center gap-4">
+              <h1 className="text-2xl md:text-3xl font-extrabold text-transparent bg-clip-text bg-gradient-to-l from-fuchsia-600 to-purple-600 dark:from-fuchsia-400 dark:to-purple-400">
+                تعلّم دينك
+              </h1>
+            </div>
+            <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="p-3 bg-white dark:bg-gray-800 border border-fuchsia-100 dark:border-gray-700 rounded-full shadow-sm hover:bg-gray-50 dark:hover:bg-gray-700 transition">
+              {theme === 'dark' ? '☀️' : theme === 'sepia' ? '🌙' : '🌙'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mt-8">
+            {learnData.map((category, index) => (
+              <button
+                key={index}
+                onClick={() => setSelectedLearnCategory(category.category)}
+                className="group bg-white dark:bg-gray-800 border border-fuchsia-100 dark:border-gray-700 rounded-2xl p-6 text-right shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all duration-300 overflow-hidden relative cursor-pointer"
+              >
+                <div className="absolute top-0 right-0 w-2 h-full bg-fuchsia-500 rounded-r-2xl opacity-0 group-hover:opacity-100 transition-opacity"></div>
+                <div className="flex items-center gap-4 mb-4">
+                  <div className="bg-fuchsia-100 dark:bg-fuchsia-900/50 p-3 rounded-xl text-fuchsia-600 dark:text-fuchsia-400 group-hover:scale-110 transition-transform">
+                    📚
+                  </div>
+                  <h3 className="text-xl font-bold text-gray-800 dark:text-gray-100">
+                    {category.category}
+                  </h3>
+                </div>
+                <p className="text-gray-500 dark:text-gray-400 text-sm">
+                  {category.items.length} مواضيع
+                </p>
+              </button>
+            ))}
+          </div>
+        </div>
       </main>
     );
   }
