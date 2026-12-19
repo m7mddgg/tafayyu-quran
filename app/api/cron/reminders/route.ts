@@ -1,15 +1,12 @@
 import { NextResponse } from 'next/server';
-import { adminDb, adminMessaging } from '@/lib/firebaseAdmin';
+import { authorized } from '@/lib/authorization';
 
 export const dynamic = 'force-dynamic'; // Required for cron jobs in Next.js
 
 export async function GET(request: Request) {
   try {
-    // Check for authorization header if using Vercel Cron (Optional but recommended)
-    // const authHeader = request.headers.get('authorization');
-    // if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
-    //   return new Response('Unauthorized', { status: 401 });
-    // }
+    if (!authorized(request)) return new Response('Unauthorized', { status: 401 });
+    const { adminDb, adminMessaging } = await import('@/lib/firebaseAdmin');
 
     const now = new Date();
     // 24 hours ago
@@ -21,7 +18,7 @@ export async function GET(request: Request) {
       .get();
 
     const tokens: string[] = [];
-    usersSnapshot.forEach((doc: any) => {
+    usersSnapshot.forEach((doc) => {
       const data = doc.data();
       if (data.token) {
         tokens.push(data.token);
@@ -32,23 +29,9 @@ export async function GET(request: Request) {
       return NextResponse.json({ message: 'No users to remind today.', count: 0 });
     }
 
-    // Firebase FCM can send max 500 messages per multicast
-    // We will just send to all collected tokens for now (batching if needed later)
-    const messages = tokens.map(token => ({
-      notification: {
-        title: 'تفيُّؤ 🌿',
-        body: 'لا تنسَ وردك اليومي من القرآن الكريم والتسبيح.',
-      },
-      token: token,
-    }));
-
     let successCount = 0;
     let failureCount = 0;
 
-    // Send all messages
-    // To handle properly, we should use sendEachForMulticast if it's the exact same message,
-    // but mapping over them is fine for a small batch.
-    const messageBatches = [];
     for (let i = 0; i < tokens.length; i += 500) {
       const batchTokens = tokens.slice(i, i + 500);
       const multicastMessage = {
@@ -58,15 +41,10 @@ export async function GET(request: Request) {
         },
         tokens: batchTokens,
       };
-      messageBatches.push(adminMessaging.sendEachForMulticast(multicastMessage));
-    }
-
-    const results = await Promise.all(messageBatches);
-    
-    results.forEach((response: any) => {
+      const response = await adminMessaging.sendEachForMulticast(multicastMessage);
       successCount += response.successCount;
       failureCount += response.failureCount;
-    });
+    }
 
     return NextResponse.json({ 
       message: 'Reminders sent successfully.', 
@@ -74,8 +52,8 @@ export async function GET(request: Request) {
       failureCount 
     });
 
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error sending cron reminders:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: 'Reminder delivery failed' }, { status: 500 });
   }
 }

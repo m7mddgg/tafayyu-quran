@@ -16,15 +16,14 @@ firebase.initializeApp(firebaseConfig);
 const messaging = firebase.messaging();
 
 messaging.onBackgroundMessage((payload) => {
-  console.log('Received background message ', payload);
-  
-  const notificationTitle = payload.notification?.title || 'تفيُّؤ';
+  // FCM displays notification payloads automatically while the app is hidden.
+  if (payload.notification) return;
+  const notificationTitle = payload.data?.title || 'تفيُّؤ';
   const notificationOptions = {
-    body: payload.notification?.body || 'لديك إشعار جديد.',
+    body: payload.data?.body || 'لديك إشعار جديد.',
     icon: '/icon.png',
     badge: '/icon.png',
     dir: 'rtl'
   };
-
-  self.registration.showNotification(notificationTitle, notificationOptions);
+  return self.registration.showNotification(notificationTitle, notificationOptions);
 });

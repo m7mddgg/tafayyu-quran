@@ -1,172 +1,43 @@
 "use client";
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useEffectEvent, useState, useRef } from 'react';
+import type {Surah, Ayah, Word, Adhkar, Fatwa, Bookmark, InstallEvent, Prayer, Recognition} from '../lib/models';
 import axios from 'axios';
+import { getVerses } from '../lib/quran';
+import surahs from '../data/surahs.json';
 import { seerahData } from './data/seerah';
 import { learnData } from './data/learn';
-import { requestForToken, onMessageListener, db } from '../lib/firebase';
-import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import html2canvas from 'html2canvas';
 
-const normalizeArabicText = (text: string) => {
-  if (!text) return '';
-  return text
-    .replace(/[\u064B-\u065F\u0670]/g, '') // إزالة التشكيل
-    .replace(/[أإآٱ]/g, 'ا') // توحيد الألف
-    .replace(/ة/g, 'ه') // توحيد التاء المربوطة والهاء
-    .replace(/ي/g, 'ى'); // توحيد الياء والألف المقصورة
-};
+import { PrayerCountdown } from './PrayerCountdown';
+import { useClientInit, useAppServices } from './useAppServices';
+import { RECITERS, getAudioUrl } from '../lib/reciters';
+import { normalizeArabicText, wordsMatch } from '../lib/speech';
+import { verseText, hasOpening, readPagesFrom } from '../lib/reading';
 
-// Levenshtein distance for fuzzy matching
-const levenshtein = (a: string, b: string): number => {
-  if (a === b) return 0;
-  const m = a.length, n = b.length;
-  if (m === 0) return n;
-  if (n === 0) return m;
-  const dp: number[][] = Array.from({length: m + 1}, (_, i) =>
-    Array.from({length: n + 1}, (_, j) => i === 0 ? j : j === 0 ? i : 0)
-  );
-  for (let i = 1; i <= m; i++)
-    for (let j = 1; j <= n; j++)
-      dp[i][j] = a[i-1] === b[j-1]
-        ? dp[i-1][j-1]
-        : 1 + Math.min(dp[i-1][j], dp[i][j-1], dp[i-1][j-1]);
-  return dp[m][n];
-};
+const EMPTY_AUDIO: Ayah[] = [];
 
-// مطابقة الكلمات مع سماح بخطأ حرف واحد للكلمات ذات 3 حروف أو أكثر
-const wordsMatch = (spoken: string, expected: string): boolean => {
-  if (spoken === expected) return true;
-  if (spoken.length >= 3 && expected.length >= 2) {
-    return levenshtein(spoken, expected) <= 1;
-  }
-  return false;
-};
-
-const RECITERS = [
-  { id: 'yasser', name: 'ياسر الدوسري', url: 'https://server11.mp3quran.net/yasser' },
-  { id: 'yasser_yt', name: 'ياسر الدوسري (قراءات مؤثرة)', url: '/api/youtube?reciter=yasser_yt', isApi: true },
-  { id: 'mishary', name: 'مشاري العفاسي', url: 'https://server8.mp3quran.net/afs' },
-  { id: 'abdulbasit', name: 'عبد الباسط عبد الصمد', url: 'https://server7.mp3quran.net/basit' },
-  { id: 'maher', name: 'ماهر المعيقلي', url: 'https://server12.mp3quran.net/maher' },
-  { id: 'husary', name: 'محمود خليل الحصري', url: 'https://server13.mp3quran.net/husr' },
-  { id: 'nuainy', name: 'أحمد نعينع', url: 'https://server11.mp3quran.net/ahmad_nu' },
-  { id: 'mustafa', name: 'مصطفى إسماعيل', url: 'https://server8.mp3quran.net/mustafa' },
-];
-
-const getAudioUrl = (reciter: any, surahNumber: number, surahName: string) => {
-  if (reciter.isApi) {
-    return `${reciter.url}&surah=${surahNumber}&name=${encodeURIComponent(surahName)}`;
-  }
-  return `${reciter.url}/${String(surahNumber).padStart(3, '0')}.mp3`;
-};
-
-const PrayerCountdown = ({ prayerTimes }: { prayerTimes: any }) => {
-  const [nextPrayer, setNextPrayer] = useState<{ name: string; remaining: string } | null>(null);
-  const [adhanEnabled, setAdhanEnabled] = useState(false);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-
-  useEffect(() => {
-    setAdhanEnabled(localStorage.getItem('adhan_enabled') === '1');
-    audioRef.current = new Audio('https://server11.mp3quran.net/adhan/Abdulbasit.mp3');
-  }, []);
-
-  const toggleAdhan = () => {
-    const newState = !adhanEnabled;
-    setAdhanEnabled(newState);
-    localStorage.setItem('adhan_enabled', newState ? '1' : '0');
-    if (newState) {
-      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission !== 'granted') {
-        Notification.requestPermission();
-      }
-      if (audioRef.current) {
-        audioRef.current.load();
+const applyTheme = (newTheme: string) => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.remove('dark', 'theme-sepia');
+      if (newTheme === 'dark') {
+        document.documentElement.classList.add('dark');
+      } else if (newTheme === 'sepia') {
+        document.documentElement.classList.add('theme-sepia');
       }
     }
   };
 
-  useEffect(() => {
-    if (!prayerTimes) return;
-    
-    const calculate = () => {
-      const now = new Date();
-      const currentMinutes = now.getHours() * 60 + now.getMinutes();
-      const currentSeconds = now.getSeconds();
-      
-      const timings = [
-        { name: 'الفجر', time: prayerTimes.timings.Fajr },
-        { name: 'الشروق', time: prayerTimes.timings.Sunrise },
-        { name: 'الظهر', time: prayerTimes.timings.Dhuhr },
-        { name: 'العصر', time: prayerTimes.timings.Asr },
-        { name: 'المغرب', time: prayerTimes.timings.Maghrib },
-        { name: 'العشاء', time: prayerTimes.timings.Isha },
-      ];
-
-      let next = null;
-      for (const p of timings) {
-        const cleanTime = p.time.split(' ')[0];
-        const [h, m] = cleanTime.split(':').map(Number);
-        const pMinutes = h * 60 + m;
-        if (pMinutes > currentMinutes || (pMinutes === currentMinutes && currentSeconds === 0)) {
-          next = { ...p, pMinutes };
-          break;
-        }
-      }
-
-      if (!next) {
-        const cleanTime = timings[0].time.split(' ')[0];
-        const [h, m] = cleanTime.split(':').map(Number);
-        next = { ...timings[0], pMinutes: h * 60 + m + 24 * 60 };
-      }
-
-      const diffSeconds = (next.pMinutes * 60) - (currentMinutes * 60 + currentSeconds);
-      const hrs = Math.floor(diffSeconds / 3600);
-      const mins = Math.floor((diffSeconds % 3600) / 60);
-      const secs = diffSeconds % 60;
-
-      const remainingStr = `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-      setNextPrayer({ name: next.name, remaining: remainingStr });
-
-      if (remainingStr === '00:00:00' && localStorage.getItem('adhan_enabled') === '1') {
-        if (audioRef.current) audioRef.current.play().catch(e => console.error(e));
-        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-           new Notification('حَيَّ عَلَى الصَّلَاةِ', { body: `حان الآن موعد صلاة ${next.name}`, icon: '/icon.png', dir: 'rtl' });
-        }
-      }
-    };
-
-    calculate();
-    const interval = setInterval(calculate, 1000);
-    return () => clearInterval(interval);
-  }, [prayerTimes]);
-
-  if (!nextPrayer) return null;
-
-  return (
-    <div className="bg-gradient-to-l from-teal-600 to-emerald-500 text-white p-6 rounded-3xl shadow-xl mb-8 flex flex-col items-center justify-center transform transition hover:scale-[1.01] relative">
-      <button 
-        onClick={toggleAdhan}
-        className={`absolute top-4 left-4 p-2 rounded-full backdrop-blur-md border transition-all ${adhanEnabled ? 'bg-emerald-400/30 border-emerald-300/50' : 'bg-black/10 border-white/10 opacity-70 hover:opacity-100'}`}
-        title={adhanEnabled ? 'إيقاف تنبيه الأذان' : 'تفعيل تنبيه الأذان'}
-      >
-        <span className="text-xl">{adhanEnabled ? '🔔' : '🔕'}</span>
-      </button>
-      <p className="text-xl md:text-2xl opacity-90 mb-2 font-semibold text-teal-50">متبقي على صلاة {nextPrayer.name}</p>
-      <p className="text-5xl md:text-7xl font-bold font-mono tracking-widest dir-ltr drop-shadow-md">{nextPrayer.remaining}</p>
-    </div>
-  );
-};
-
 export default function Home() {
-  const [surahs, setSurahs] = useState<any[]>([]);
   const [currentPage, setCurrentPage] = useState<number | null>(null);
-  const [pageAyahs, setPageAyahs] = useState<any[]>([]);
+  const [pageAyahs, setPageAyahs] = useState<Ayah[]>([]);
   const [savedPage, setSavedPage] = useState<number | null>(null);
   const [pageInput, setPageInput] = useState('');
   const [theme, setTheme] = useState('light'); // 'light' | 'dark' | 'sepia'
   const [flipKey, setFlipKey] = useState(0);
   // حالات البحث
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<any[]>([]);
+  const [searchResults, setSearchResults] = useState<Ayah[]>([]);
+  const searchRequest = useRef<AbortController | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
 
@@ -174,13 +45,15 @@ export default function Home() {
   const [isLoadingPage, setIsLoadingPage] = useState(false);
   const [expandedTafsir, setExpandedTafsir] = useState<Record<number, boolean>>({});
   const [showTranslation, setShowTranslation] = useState(false);
-  const [sharingAyah, setSharingAyah] = useState<any | null>(null);
+  const [sharingAyah, setSharingAyah] = useState<Ayah | null>(null);
   const sharingRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (sharingAyah && sharingRef.current) {
-      setTimeout(() => {
-        html2canvas(sharingRef.current!, { scale: 2, useCORS: true }).then(canvas => {
+      const card = sharingRef.current;
+      const task = setTimeout(() => {
+        if (!card.isConnected) return;
+        html2canvas(card, { scale: 2, useCORS: true }).then(canvas => {
           const imgData = canvas.toDataURL('image/png');
           const link = document.createElement('a');
           link.href = imgData;
@@ -192,10 +65,12 @@ export default function Home() {
           setSharingAyah(null);
         });
       }, 500); // Wait for render
+      return () => clearTimeout(task);
     }
   }, [sharingAyah]);
 
   // حالات التنقل الرئيسية والأذكار والفتاوى
+  const pageRequest = useRef<AbortController | null>(null);
   const [activeSection, _setActiveSection] = useState<string | null>(null);
 
   const setActiveSection = (section: string | null) => {
@@ -211,6 +86,9 @@ export default function Home() {
 
   useEffect(() => {
     const handlePopState = (e: PopStateEvent) => {
+      pageRequest.current?.abort();
+      setIsLoadingPage(false);
+      setCurrentPage(null);
       if (e.state && e.state.section) {
         _setActiveSection(e.state.section);
       } else {
@@ -221,29 +99,27 @@ export default function Home() {
     window.addEventListener('popstate', handlePopState);
     
     // Initial load
-    if (typeof window !== 'undefined' && window.location.hash) {
-      _setActiveSection(window.location.hash.substring(1));
-    }
+    if (window.location.hash) handlePopState(new PopStateEvent('popstate'));
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
   const [downloadedSurahs, setDownloadedSurahs] = useState<number[]>([]);
   const [isDownloading, setIsDownloading] = useState<Record<number, boolean>>({});
 
-  const checkDownloads = async () => {
-    if (!('caches' in window)) return;
+  const checkDownloads = async (urlPrefix: string) => {
+    if (!('caches' in window)) return [];
     try {
       const cache = await caches.open('quran-audio');
       const keys = await cache.keys();
       const downloaded = keys
         .map(req => req.url)
-        .filter(url => url.includes(selectedReciter.url))
+        .filter(url => url.includes(urlPrefix))
         .map(url => {
            const match = url.match(/\/(\d{3})\.mp3/);
-           return match ? parseInt(match[1]) : -1;
+           return match ? Number(match[1]) : Number(new URL(url).searchParams.get('surah') ?? -1);
         })
         .filter(id => id !== -1);
-      setDownloadedSurahs(downloaded);
+      return downloaded;
     } catch (e) {
       console.error(e);
     }
@@ -255,7 +131,7 @@ export default function Home() {
     try {
       const cache = await caches.open('quran-audio');
       await cache.add(url);
-      await checkDownloads();
+      setDownloadedSurahs(await checkDownloads(selectedReciter.url) ?? []);
     } catch (e) {
       console.error(e);
       alert('فشل التحميل، ربما بسبب مشكلة في الشبكة.');
@@ -266,10 +142,12 @@ export default function Home() {
 
   const [readingHistory, setReadingHistory] = useState<Record<string, number>>({});
   
-  useEffect(() => {
-    const history = JSON.parse(localStorage.getItem('reading_history') || '{}');
-    setReadingHistory(history);
-  }, []);
+  useClientInit(() => {
+    try {
+      const history = JSON.parse(localStorage.getItem('reading_history') || '{}');
+      if (history && typeof history === 'object' && !Array.isArray(history)) setReadingHistory(history);
+    } catch { console.warn('Stored reading history is unreadable'); }
+  });
 
   const updateReadingHistory = (pages: number) => {
     const today = new Date().toISOString().split('T')[0];
@@ -279,11 +157,11 @@ export default function Home() {
       return updated;
     });
   };
-  const [adhkarData, setAdhkarData] = useState<any[]>([]);
+  const [adhkarData, setAdhkarData] = useState<Adhkar[]>([]);
   const [selectedAdhkarCategory, setSelectedAdhkarCategory] = useState<string | null>(null);
   const [adhkarCounts, setAdhkarCounts] = useState<Record<string, number>>({});
   
-  const [fatawaData, setFatawaData] = useState<any[]>([]);
+  const [fatawaData, setFatawaData] = useState<{category:string;icon:string;items:Fatwa[]}[]>([]);
   const [selectedFatawaCategory, setSelectedFatawaCategory] = useState<string | null>(null);
   const [expandedFatawa, setExpandedFatawa] = useState<Record<number, boolean>>({});
 
@@ -327,7 +205,7 @@ export default function Home() {
 
   // حالات بطاقة السورة
   const [surahInfoData, setSurahInfoData] = useState<Record<number, string>>({});
-  const [selectedSurah, setSelectedSurah] = useState<any | null>(null);
+  const [selectedSurah, setSelectedSurah] = useState<Surah | null>(null);
 
   // حالة مشغل الصوت المستقل
   const [playingAudioSurah, setPlayingAudioSurah] = useState<number | null>(null);
@@ -336,7 +214,9 @@ export default function Home() {
   // Interactive Mode State
   const [isInteractiveMode, setIsInteractiveMode] = useState(false);
   const [interactiveReciter, setInteractiveReciter] = useState('ar.alafasy');
-  const [interactiveAyahs, setInteractiveAyahs] = useState<any[]>([]);
+  const [interactiveTrack, setInteractiveTrack] = useState<{key:string; verses:Ayah[]} | null>(null);
+  const trackKey = isInteractiveMode ? currentPage + '/' + interactiveReciter : '';
+  const interactiveAyahs = interactiveTrack?.key === trackKey ? interactiveTrack.verses : EMPTY_AUDIO;
   const [currentAyahIndex, setCurrentAyahIndex] = useState<number>(-1);
   const [isPlayingInteractive, setIsPlayingInteractive] = useState(false);
   const interactiveAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -354,7 +234,7 @@ export default function Home() {
   const [touchEnd, setTouchEnd] = useState<number | null>(null);
 
   // PWA Install Prompt State
-  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
+  const [deferredPrompt, setDeferredPrompt] = useState<InstallEvent | null>(null);
   const [showInstallPrompt, setShowInstallPrompt] = useState(false);
 
   // Khatmah State
@@ -368,23 +248,23 @@ export default function Home() {
   const [hifzPages, setHifzPages] = useState<number[]>([]);
   const [hifzSessionActive, setHifzSessionActive] = useState<boolean>(false);
   const [hifzCurrentPage, setHifzCurrentPage] = useState<number | null>(null);
-  const [hifzWords, setHifzWords] = useState<any[]>([]);
+  const [hifzWords, setHifzWords] = useState<Word[]>([]);
   const [hifzExpectedWordIndex, setHifzExpectedWordIndex] = useState<number>(0);
   const [isHifzListening, setIsHifzListening] = useState<boolean>(false);
   const [hifzWrongWord, setHifzWrongWord] = useState<boolean>(false);
   const [isBlindMode, setIsBlindMode] = useState<boolean>(true);
   const [hifzCompletedSurahs, setHifzCompletedSurahs] = useState<number[]>([]);
   const [hifzNextSurah, setHifzNextSurah] = useState<string | null>(null);
-  const recognitionRef = useRef<any>(null);
+  const recognitionRef = useRef<Recognition | null>(null);
   const isIntentionalStopRef = useRef<boolean>(false);
-  const hifzWordsRef = useRef<any[]>([]);
+  const hifzWordsRef = useRef<Word[]>([]);
   const hifzIdxRef = useRef<number>(0);
   const hifzCompletedSurahsRef = useRef<number[]>([]);
   const currentResultIndexRef = useRef<number>(0);
   const matchedInCurrentResultRef = useRef<number>(0);
 
   // Bookmarks State
-  const [bookmarks, setBookmarks] = useState<any[]>([]);
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
 
   // Tasbeeh State
   const [tasbeehCount, setTasbeehCount] = useState<number>(0);
@@ -392,13 +272,11 @@ export default function Home() {
   const tasbeehOptions = ["سُبْحَانَ اللَّهِ", "الْحَمْدُ لِلَّهِ", "لَا إِلَهَ إِلَّا اللَّهُ", "اللَّهُ أَكْبَرُ", "أَسْتَغْفِرُ اللَّهَ", "اللَّهُمَّ صَلِّ عَلَى مُحَمَّدٍ", "حَسْبُنَا اللَّهُ وَنِعْمَ الْوَكِيلُ"];
 
   // Prayer Times State
-  const [prayerTimes, setPrayerTimes] = useState<any | null>(null);
-  const [prayerLocation, setPrayerLocation] = useState<string | null>(null);
+  const [prayerTimes, setPrayerTimes] = useState<Prayer | null>(null);
   const [isLoadingPrayer, setIsLoadingPrayer] = useState(false);
   const [prayerError, setPrayerError] = useState<string | null>(null);
 
   // Qibla State
-  const [userCoords, setUserCoords] = useState<{lat: number, lng: number} | null>(null);
   const [deviceHeading, setDeviceHeading] = useState<number | null>(null);
   const [qiblaAngle, setQiblaAngle] = useState<number | null>(null);
   const [showQibla, setShowQibla] = useState(false);
@@ -407,12 +285,8 @@ export default function Home() {
   const [dailyStreak, setDailyStreak] = useState(0);
   const [hijriDate, setHijriDate] = useState<string>('');
 
-  // PWA Update State
-  const [showUpdateBanner, setShowUpdateBanner] = useState(false);
-  const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
-
   // جلب قائمة السور والأذكار ومعرفة الصفحة المحفوظة والوضع الداكن والقارئ المفضل وتتبع الختمة والمفضلة عند فتح الموقع
-  useEffect(() => {
+  useClientInit(() => {
     const savedReciter = localStorage.getItem('reciter_id');
     if (savedReciter) {
       const reciter = RECITERS.find(r => r.id === savedReciter);
@@ -421,7 +295,7 @@ export default function Home() {
 
     const savedKhatmahGoal = localStorage.getItem('khatmahGoal');
     const savedKhatmahStart = localStorage.getItem('khatmahStartDate');
-    const savedReadPages = localStorage.getItem('readPages');
+    const savedReadPages = readPagesFrom(localStorage);
     const savedBookmarks = localStorage.getItem('quran_bookmarks');
     
     const savedHifzGoal = localStorage.getItem('hifzGoal');
@@ -430,16 +304,22 @@ export default function Home() {
 
     if (savedKhatmahGoal) setKhatmahGoal(Number(savedKhatmahGoal));
     if (savedKhatmahStart) setKhatmahStartDate(savedKhatmahStart);
-    if (savedReadPages) setReadPages(JSON.parse(savedReadPages));
-    if (savedBookmarks) setBookmarks(JSON.parse(savedBookmarks));
+    setReadPages(savedReadPages);
+    if (savedBookmarks) {
+      try {
+        const entries = JSON.parse(savedBookmarks);
+        if (Array.isArray(entries)) setBookmarks(entries.filter(b => b?.data && (b.type === 'ayah' || b.type === 'fatwa')));
+      } catch { console.warn('Stored bookmarks are unreadable'); }
+    }
 
     if (savedHifzGoal) setHifzGoal(Number(savedHifzGoal));
     if (savedHifzStart) setHifzStartDate(savedHifzStart);
-    if (savedHifzPages) setHifzPages(JSON.parse(savedHifzPages));
-
-    axios.get('https://api.alquran.cloud/v1/surah')
-      .then(response => setSurahs(response.data.data))
-      .catch(error => console.error(error));
+    if (savedHifzPages) {
+      try {
+        const pages = JSON.parse(savedHifzPages);
+        if (Array.isArray(pages)) setHifzPages(pages.filter(n => Number.isInteger(n) && n >= 1 && n <= 604));
+      } catch { console.warn('Stored memorization progress is unreadable'); }
+    }
 
     axios.get('https://raw.githubusercontent.com/rn0x/Adhkar-json/main/adhkar.json')
       .then(response => setAdhkarData(response.data))
@@ -454,9 +334,7 @@ export default function Home() {
       .catch(error => console.error('Error loading surah info', error));
 
     const saved = localStorage.getItem('quran_saved_page');
-    if (saved) {
-      setSavedPage(parseInt(saved));
-    }
+    if (saved && Number.isInteger(+saved) && +saved >= 1 && +saved <= 604) setSavedPage(+saved);
 
     try {
       const savedTheme = localStorage.getItem('quran_theme') || 'light';
@@ -465,9 +343,9 @@ export default function Home() {
     } catch (e) {
       console.error(e);
     }
-  }, []);
+  });
 
-  useEffect(() => {
+  useClientInit(() => {
     try {
       const lastVisit = localStorage.getItem('quran_last_visit');
       const currentStreak = parseInt(localStorage.getItem('quran_streak') || '0');
@@ -506,7 +384,7 @@ export default function Home() {
         }
       })
       .catch(console.error);
-  }, []);
+  });
 
   // ضبط عنوان المتصفح بناء على الصفحة الحالية لتسهيل الحفظ
   useEffect(() => {
@@ -524,23 +402,22 @@ export default function Home() {
   }, [currentPage, activeSection]);
 
   // جلب الصوت التفاعلي عند تفعيل الوضع أو تغيير الصفحة
+  const receiveAudio = useEffectEvent((ayahs: Ayah[]) => {
+    setInteractiveTrack({key: trackKey, verses: ayahs});
+    setCurrentAyahIndex(isPlayingInteractive && ayahs.length ? 0 : -1);
+    if (!ayahs.length) setIsPlayingInteractive(false);
+  });
   useEffect(() => {
-    if (isInteractiveMode && currentPage) {
-      axios.get(`https://api.alquran.cloud/v1/page/${currentPage}/${interactiveReciter}`)
-        .then(res => {
-          setInteractiveAyahs(res.data.data.ayahs);
-          if (isPlayingInteractive) {
-            setCurrentAyahIndex(0); // Auto-start the new page
-          } else {
-            setCurrentAyahIndex(-1);
-          }
-        })
-        .catch(err => console.error(err));
-    } else {
-      setInteractiveAyahs([]);
-      setCurrentAyahIndex(-1);
-      setIsPlayingInteractive(false);
-    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    interactiveAudioRef.current?.pause();
+    const request = isInteractiveMode && currentPage
+      ? axios.get('https://api.alquran.cloud/v1/page/' + currentPage + '/' + interactiveReciter, {signal, timeout:15000})
+          .then(res => res.data.data.ayahs)
+      : Promise.resolve([]);
+    request.then(ayahs => { if (!signal.aborted) receiveAudio(ayahs); })
+      .catch(() => { if (!signal.aborted) receiveAudio([]); });
+    return () => controller.abort();
   }, [currentPage, interactiveReciter, isInteractiveMode]);
 
   useEffect(() => {
@@ -552,12 +429,13 @@ export default function Home() {
       interactiveAudioRef.current.play().catch(e => console.error("Audio play error", e));
       
       // Auto-scroll
-      setTimeout(() => {
+      const scroll = setTimeout(() => {
         const ayahElement = document.getElementById(`ayah-${interactiveAyahs[currentAyahIndex]?.number}`);
         if (ayahElement) {
           ayahElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
       }, 100);
+      return () => clearTimeout(scroll);
     }
   }, [currentAyahIndex, isPlayingInteractive, interactiveAyahs]);
 
@@ -586,21 +464,13 @@ export default function Home() {
     }
   };
 
-  // تحرير السورة المسموعة إذا تم تغيير الصفحة والصوت متوقف
-  useEffect(() => {
-    if (currentPage !== null) {
-      const audioEl = document.getElementById('main-quran-audio') as HTMLAudioElement;
-      if (!audioEl || audioEl.paused) {
-        setPlayingAudioSurah(null);
-      }
-    }
-  }, [currentPage]);
+
 
   // PWA Install Prompt logic
   useEffect(() => {
-    const handler = (e: any) => {
+    const handler = (e: Event) => {
       e.preventDefault();
-      setDeferredPrompt(e);
+      setDeferredPrompt(e as InstallEvent);
       const hasDismissed = localStorage.getItem('quran_install_dismissed');
       if (!hasDismissed) {
         setShowInstallPrompt(true);
@@ -621,127 +491,46 @@ export default function Home() {
     setDeferredPrompt(null);
   };
 
-  // PWA Update Detection
-  useEffect(() => {
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.getRegistration().then((reg) => {
-        if (!reg) return;
-
-        // If there's already a waiting worker
-        if (reg.waiting) {
-          setWaitingWorker(reg.waiting);
-          setShowUpdateBanner(true);
-        }
-
-        // Listen for new updates
-        reg.addEventListener('updatefound', () => {
-          const newWorker = reg.installing;
-          if (!newWorker) return;
-
-          newWorker.addEventListener('statechange', () => {
-            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-              // New version available
-              setWaitingWorker(newWorker);
-              setShowUpdateBanner(true);
-            }
-          });
-        });
-      });
-
-      // Listen for controller change (means the new SW took over)
-      let refreshing = false;
-      navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (!refreshing) {
-          refreshing = true;
-          window.location.reload();
-        }
-      });
-    }
-  }, []);
-
-  const handleUpdateApp = () => {
-    if (waitingWorker) {
-      waitingWorker.postMessage({ type: 'SKIP_WAITING' });
-    }
-    setShowUpdateBanner(false);
-  };
-
-  // --------------------------------------------------------
-  // Firebase Push Notifications (Client-side Receiver)
-  // --------------------------------------------------------
-  useEffect(() => {
-    // Request permission and get token
-    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      requestForToken().then((token) => {
-        if (token) {
-          // Save token and last active timestamp to Firestore
-          try {
-            const userRef = doc(db, 'users', token);
-            setDoc(userRef, {
-              token: token,
-              lastActive: serverTimestamp(),
-            }, { merge: true });
-            console.log("FCM Token saved to Firestore");
-          } catch (e) {
-            console.error("Error saving token to Firestore", e);
-          }
-        }
-      });
-      
-      // Listen for foreground messages
-      onMessageListener()
-        .then((payload: any) => {
-          console.log("Foreground push notification received:", payload);
-          // Show local notification if the browser permits
-          if (Notification.permission === 'granted') {
-            new Notification(payload?.notification?.title || 'تفيُّؤ', {
-              body: payload?.notification?.body || 'لديك إشعار جديد.',
-              icon: '/icon.png',
-              dir: 'rtl'
-            });
-          }
-        })
-        .catch((err) => console.log('failed: ', err));
-    }
-  }, []);
-
-  const applyTheme = (newTheme: string) => {
-    if (typeof document !== 'undefined') {
-      document.documentElement.classList.remove('dark', 'theme-sepia');
-      if (newTheme === 'dark') {
-        document.documentElement.classList.add('dark');
-      } else if (newTheme === 'sepia') {
-        document.documentElement.classList.add('theme-sepia');
-      }
-    }
-  };
+  const {showUpdateBanner, setShowUpdateBanner, handleUpdateApp} = useAppServices();
 
   // دالة لجلب وعرض صفحة معينة من المصحف (من 1 إلى 604)
   // تجلب النص العثماني والتفسير الميسر والترجمة الإنجليزية بالتوازي
-  const loadPage = (pageNumber: number) => {
+  useEffect(() => () => {
+    pageRequest.current?.abort();
+    searchRequest.current?.abort();
+  }, []);
+  const loadPage = async (pageNumber: number, requestedSurah?: number) => {
+    pageRequest.current?.abort();
+    const controller = new AbortController();
+    pageRequest.current = controller;
+    const {signal} = controller;
     window.scrollTo({ top: 0, behavior: 'smooth' });
     setIsLoadingPage(true);
     setExpandedTafsir({});
     setFlipKey(prev => prev + 1);
-    Promise.all([
-      axios.get(`https://api.alquran.cloud/v1/page/${pageNumber}/quran-uthmani`),
-      axios.get(`https://api.alquran.cloud/v1/page/${pageNumber}/ar.muyassar`),
-      axios.get(`https://api.alquran.cloud/v1/page/${pageNumber}/en.sahih`),
-    ])
-      .then(([uthmaniRes, tafsirRes, translationRes]) => {
-        const uthmaniAyahs = uthmaniRes.data.data.ayahs;
-        const tafsirAyahs = tafsirRes.data.data.ayahs;
-        const translationAyahs = translationRes.data.data.ayahs;
-        const merged = uthmaniAyahs.map((ayah: any, i: number) => ({
-          ...ayah,
-          tafsir: tafsirAyahs[i]?.text || '',
-          translation: translationAyahs[i]?.text || '',
-        }));
-        setPageAyahs(merged);
-        setCurrentPage(pageNumber);
-      })
-      .catch(error => console.error(error))
-      .finally(() => setIsLoadingPage(false));
+    const get = (edition:string) => getVerses(pageNumber, edition, signal);
+    try {
+      const text = get('quran-uthmani');
+      for (const [edition, field] of [['ar.muyassar','tafsir'],['en.sahih','translation']] as const) {
+        Promise.all([text, get(edition)]).then(([,notes]) => {
+          const byId = new Map(notes.map(n => [n.number,n.text]));
+          if (!signal.aborted) setPageAyahs(rows => rows.map(row => ({...row,[field]:byId.get(row.number)})));
+        }).catch(error => { if (!signal.aborted) console.warn(edition,error); });
+      }
+      const verses = await text;
+      if (signal.aborted) return;
+      setPageAyahs(verses);
+      setCurrentPage(pageNumber);
+      const audio = document.querySelector<HTMLAudioElement>('#main-quran-audio');
+      if (requestedSurah || !audio || audio.paused) setPlayingAudioSurah(requestedSurah ?? null);
+    } catch (error) {
+      if (!signal.aborted) {
+        console.error(error);
+        alert('تعذر تحميل الصفحة. حاول مرة أخرى.');
+      }
+    } finally {
+      if (!signal.aborted) setIsLoadingPage(false);
+    }
   };
 
   // دالة تغيير القارئ
@@ -754,8 +543,10 @@ export default function Home() {
   };
 
   useEffect(() => {
-    checkDownloads();
-  }, [selectedReciter]);
+    let active = true;
+    checkDownloads(selectedReciter.url).then(ids => { if (active) setDownloadedSurahs(ids ?? []); });
+    return () => { active = false; };
+  }, [selectedReciter.url]);
 
   const startHifzPlan = (days: number) => {
     setHifzGoal(days);
@@ -792,8 +583,8 @@ export default function Home() {
   };
 
   // تجميع الكلمات حسب السورة
-  const getWordsBySurah = (words: any[]) => {
-    const groups: { surahNum: number; surahName: string; words: any[]; startIdx: number }[] = [];
+  const getWordsBySurah = (words: Word[]) => {
+    const groups: { surahNum: number; surahName: string; words: Word[]; startIdx: number }[] = [];
     words.forEach((w, i) => {
       const sNum = w.surah?.number;
       const sName = w.surah?.name || '';
@@ -1128,7 +919,7 @@ export default function Home() {
     if (!readPages.includes(page)) {
       const updated = [...readPages, page];
       setReadPages(updated);
-      localStorage.setItem('khatmah_pages', JSON.stringify(updated));
+      localStorage.setItem('readPages', JSON.stringify(updated));
       updateReadingHistory(1);
     }
   };
@@ -1140,9 +931,9 @@ export default function Home() {
   };
 
   // دوال المفضلة
-  const toggleBookmark = (item: any, type: 'ayah' | 'fatwa') => {
-    let updated = [...bookmarks];
-    const existsIndex = updated.findIndex(b => b.type === type && (type === 'ayah' ? b.data.number === item.number : b.data.title === item.title));
+  const toggleBookmark = (item: Bookmark['data'], type: 'ayah' | 'fatwa') => {
+    const updated = [...bookmarks];
+    const existsIndex = updated.findIndex(b => b.type === type && (type === 'ayah' ? b.data.number === item.number : (b.data.question ?? b.data.title) === (item.question ?? item.title)));
     
     if (existsIndex >= 0) {
       updated.splice(existsIndex, 1);
@@ -1155,13 +946,8 @@ export default function Home() {
 
   // دالة معرفة رقم صفحة بداية السورة عند الضغط عليها من القائمة
   const handleReadSurah = (surahNumber: number) => {
-    setPlayingAudioSurah(surahNumber);
-    axios.get(`https://api.alquran.cloud/v1/surah/${surahNumber}`)
-      .then(response => {
-        const firstAyahPage = response.data.data.ayahs[0].page;
-        loadPage(firstAyahPage);
-      })
-      .catch(error => console.error(error));
+    const surah = surahs.find(item => item.number === surahNumber);
+    if (surah) void loadPage(surah.firstPage, surahNumber);
   };
 
   // دوال التقليب
@@ -1227,6 +1013,9 @@ export default function Home() {
   };
 
   const handleBack = () => {
+    setSharingAyah(null);
+    pageRequest.current?.abort();
+    setIsLoadingPage(false);
     setCurrentPage(null);
     setPageAyahs([]);
     setExpandedTafsir({});
@@ -1241,30 +1030,41 @@ export default function Home() {
   // دالة البحث في القرآن
   const handleSearch = () => {
     if (!searchQuery.trim()) return;
+    searchRequest.current?.abort();
+    const controller = new AbortController();
+    searchRequest.current = controller;
+    const {signal} = controller;
     setIsSearching(true);
     setHasSearched(true);
-    axios.get(`https://api.alquran.cloud/v1/search/${encodeURIComponent(searchQuery.trim())}/all/quran-simple-clean`)
+    axios.get(`https://api.alquran.cloud/v1/search/${encodeURIComponent(searchQuery.trim())}/all/quran-simple-clean`, {signal, timeout:15000})
       .then(response => {
         const matches = response.data.data?.matches || [];
-        setSearchResults(matches);
+        if (!signal.aborted) setSearchResults(matches);
       })
       .catch(error => {
+        if (signal.aborted) return;
         console.error(error);
         setSearchResults([]);
       })
-      .finally(() => setIsSearching(false));
+      .finally(() => { if (!signal.aborted) setIsSearching(false); });
   };
 
   // مسح نتائج البحث
   const clearSearch = () => {
+    searchRequest.current?.abort();
+    setIsSearching(false);
     setSearchQuery('');
     setSearchResults([]);
     setHasSearched(false);
   };
   const goToLanding = () => {
     setActiveSection(null);
+    pageRequest.current?.abort();
+    setIsLoadingPage(false);
     setCurrentPage(null);
     setPageInput('');
+    searchRequest.current?.abort();
+    setIsSearching(false);
     setSearchQuery('');
     setSearchResults([]);
     setHasSearched(false);
@@ -1277,38 +1077,24 @@ export default function Home() {
 
   const handleOpenHifz = () => {
     setActiveSection('hifz');
+    pageRequest.current?.abort();
+    setIsLoadingPage(false);
     setCurrentPage(null);
     setHifzSessionActive(false);
     stopHifzListening();
   };
 
-  const normalizeArabicText = (text: string) => {
-    if (!text) return '';
-    return text
-      .replace(/[\u064B-\u065F\u0670\u0651\u0654\u0655\u06DF\u06E2\u06E3\u06E5\u06E6\u06E8\u06EA-\u06ED\u06D6-\u06DC]/g, '')
-      .replace(/[أإآٱ]/g, 'ا')
-      .replace(/ة/g, 'ه')
-      .replace(/ى/g, 'ي')
-      .replace(/ؤ/g, 'و')
-      .replace(/ئ/g, 'ي')
-      .replace(/ـ/g, '')
-      .replace(/[۞۩⌂۝۞]/g, '') // إزالة رموز المصحف الزخرفية
-      .replace(/[^\u0600-\u06FF\s]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-  };
-
   const stopHifzListening = (intentional = true) => {
     if (intentional) isIntentionalStopRef.current = true;
     if (recognitionRef.current) {
-      try { recognitionRef.current.stop(); } catch(e) {}
+      try { recognitionRef.current.stop(); } catch {}
     }
     if (intentional) setIsHifzListening(false);
   };
 
   const startHifzListening = () => {
     if (typeof window === 'undefined') return;
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
       alert('عذراً، متصفحك لا يدعم التعرف على الصوت. جرب متصفح Google Chrome.');
       return;
@@ -1318,7 +1104,7 @@ export default function Home() {
     if (audioEl && !audioEl.paused) audioEl.pause();
 
     if (recognitionRef.current) {
-      try { recognitionRef.current.abort(); } catch(e) {}
+      try { recognitionRef.current.abort(); } catch {}
     }
 
     const recognition = new SpeechRecognition();
@@ -1343,7 +1129,7 @@ export default function Home() {
         if (idx < words.length) {
           try { 
             recognition.start(); 
-          } catch(e) {
+          } catch {
             // يفشل إعادة التشغيل التلقائي غالباً في متصفحات الموبايل (iOS)
             setIsHifzListening(false);
           }
@@ -1355,7 +1141,7 @@ export default function Home() {
       }
     };
 
-    recognition.onerror = (e: any) => {
+    recognition.onerror = (e) => {
       if (e.error === 'not-allowed') {
         alert('يرجى السماح باستخدام الميكروفون من إعدادات المتصفح.');
         isIntentionalStopRef.current = true;
@@ -1366,7 +1152,7 @@ export default function Home() {
       }
     };
 
-    recognition.onresult = (event: any) => {
+    recognition.onresult = (event) => {
       for (let i = event.resultIndex; i < event.results.length; i++) {
         if (!event.results[i].isFinal) continue;
 
@@ -1445,7 +1231,7 @@ export default function Home() {
             });
             setHifzWrongWord(true);
             isIntentionalStopRef.current = true;
-            try { recognition.stop(); } catch(e) {}
+            try { recognition.stop(); } catch {}
             setIsHifzListening(false);
             stopped = true;
             break;
@@ -1460,50 +1246,34 @@ export default function Home() {
     isIntentionalStopRef.current = false;
     try {
       recognition.start();
-    } catch (e) {
+    } catch {
       console.log('Already started');
     }
   };
 
 
   const startHifzSession = async (pageNumber: number) => {
+    pageRequest.current?.abort();
+    const controller = new AbortController();
+    pageRequest.current = controller;
+    const { signal } = controller;
     setIsLoadingPage(true);
     try {
-      const [uthmaniRes, cleanRes] = await Promise.all([
-        axios.get(`https://api.alquran.cloud/v1/page/${pageNumber}/quran-uthmani`),
-        axios.get(`https://api.alquran.cloud/v1/page/${pageNumber}/quran-simple-clean`)
+      const [uthmaniAyahs, cleanAyahs] = await Promise.all([
+        getVerses(pageNumber, 'quran-uthmani', signal),
+        getVerses(pageNumber, 'quran-simple-clean', signal, 5000).catch(() => []),
       ]);
-      
-      const uthmaniAyahs = uthmaniRes.data.data.ayahs;
-      const cleanAyahs = cleanRes.data.data.ayahs;
-      const wordsArray: any[] = [];
-      
-      for (let i = 0; i < uthmaniAyahs.length; i++) {
-        const uAyah = uthmaniAyahs[i];
-        const cAyah = cleanAyahs[i];
-        
-        let uText = uAyah.text;
-        let cText = cAyah.text.replace(/\uFEFF/g, ''); // إزالة العلامات المخفية
-        
-        // إزالة البسملة باستخدام تطبيع الكلمات لتجنب مشاكل التشكيل
-        if (uAyah.numberInSurah === 1 && uAyah.surah.number !== 1 && uAyah.surah.number !== 9) {
-           const cParts = cText.trim().split(/\s+/);
-           if (cParts.length >= 4) {
-             const first4Norm = cParts.slice(0, 4).map(normalizeArabicText).join(' ');
-             if (first4Norm === 'بسم الله الرحمن الرحيم') {
-               cText = cParts.slice(4).join(' ');
-               const uParts = uText.trim().split(/\s+/);
-               // نحذف أول 4 كلمات من العثماني (نفس عدد كلمات البسملة)
-               uText = uParts.slice(4).join(' ');
-             }
-           }
-        }
-        
-        const uWords = uText.split(' ').filter((w: string) => w.trim() !== '');
-        const cWords = cText.split(' ').filter((w: string) => w.trim() !== '');
+      if (signal.aborted) return;
+      const cleanById = new Map(cleanAyahs.map(row => [row.number, row]));
+      const wordsArray: Word[] = [];
+
+      for (const uAyah of uthmaniAyahs) {
+        const cAyah = cleanById.get(uAyah.number) ?? uAyah;
+        const uWords = verseText(uAyah).split(/\s+/);
+        const cWords = verseText(cAyah).split(/\s+/);
         
         for (let j = 0; j < uWords.length; j++) {
-           const norm = normalizeArabicText(cWords[j] || uWords[j]);
+           const norm = normalizeArabicText(cWords.length === uWords.length ? cWords[j] : uWords[j]);
            // نتجاهل الرموز الوقفية التي ليس لها نطق (إذا كان الكلمة المطبّعة فارغة)
            if (norm.length > 0) {
              wordsArray.push({
@@ -1529,10 +1299,10 @@ export default function Home() {
       setHifzNextSurah(null);
       setHifzCurrentPage(pageNumber);
       setHifzSessionActive(true);
-      setIsLoadingPage(false);
     } catch (error) {
-      console.error(error);
-      setIsLoadingPage(false);
+      if (!signal.aborted) console.error(error);
+    } finally {
+      if (!signal.aborted) setIsLoadingPage(false);
     }
   };
 
@@ -1556,7 +1326,6 @@ export default function Home() {
         axios.get(`https://api.aladhan.com/v1/timings?latitude=${latitude}&longitude=${longitude}&method=5`)
           .then(res => {
             setPrayerTimes(res.data.data);
-            setPrayerLocation("موقعك الحالي");
             setIsLoadingPrayer(false);
           })
           .catch(() => {
@@ -1588,7 +1357,6 @@ export default function Home() {
     navigator.geolocation.getCurrentPosition(
       (position) => {
         const { latitude, longitude } = position.coords;
-        setUserCoords({ lat: latitude, lng: longitude });
         
         // حساب زاوية القبلة
         const kaabaLat = 21.422487;
@@ -1606,8 +1374,9 @@ export default function Home() {
         setIsLoadingPrayer(false);
 
         // تفعيل البوصلة
-        if (typeof (DeviceOrientationEvent as any).requestPermission === 'function') {
-          (DeviceOrientationEvent as any).requestPermission()
+    const permission = (DeviceOrientationEvent as typeof DeviceOrientationEvent & {requestPermission?:()=>Promise<string>}).requestPermission;
+    if (permission) {
+      permission.call(DeviceOrientationEvent)
             .then((permissionState: string) => {
               if (permissionState === 'granted') {
                 window.addEventListener('deviceorientation', handleOrientation);
@@ -1628,9 +1397,9 @@ export default function Home() {
     );
   };
 
-  const handleOrientation = (event: any) => {
-    let alpha = event.alpha;
-    let webkitAlpha = event.webkitCompassHeading;
+  const handleOrientation = (event: DeviceOrientationEvent & {webkitCompassHeading?:number}) => {
+    const alpha = event.alpha;
+    const webkitAlpha = event.webkitCompassHeading;
     if (webkitAlpha) {
       setDeviceHeading(webkitAlpha);
     } else if (alpha) {
@@ -1641,10 +1410,10 @@ export default function Home() {
   // دالة اختيار فئة أذكار وتهيئة العداد
   const selectAdhkarCategory = (category: string) => {
     setSelectedAdhkarCategory(category);
-    const categoryData = adhkarData.find((c: any) => c.category === category);
+    const categoryData = adhkarData.find((c) => c.category === category);
     if (categoryData) {
       const counts: Record<string, number> = {};
-      categoryData.array.forEach((item: any) => {
+      categoryData.array.forEach((item) => {
         counts[`${category}-${item.id}`] = item.count || 1;
       });
       setAdhkarCounts(counts);
@@ -1706,6 +1475,7 @@ export default function Home() {
   };
 
   // --------------------------------------------------------
+  if (activeSection === 'khatmah') return renderKhatmahTracker();
   if (activeSection === 'bookmarks') {
     return (
       <main className={`p-6 md:p-8 min-h-screen text-right bg-gradient-to-b from-yellow-50 to-white dark:from-gray-900 dark:to-gray-800 dark:text-gray-100 ${theme === 'dark' ? 'dark' : ''} ${theme === 'sepia' ? 'theme-sepia' : ''}`} dir="rtl">
@@ -1924,7 +1694,7 @@ export default function Home() {
   // --------------------------------------------------------
   if (currentPage) {
     // استخراج رقم السورة من أول آية في الصفحة لضبط المشغل إذا لم يكن هناك سورة قيد التشغيل
-    const currentSurahNumber = pageAyahs.length > 0 ? pageAyahs[0].surah?.number : null;
+    const currentSurahNumber = pageAyahs[0]?.surah?.number ?? null;
     const activeAudioSurah = playingAudioSurah || currentSurahNumber;
 
     return (
@@ -1998,7 +1768,7 @@ export default function Home() {
                               }, 100);
                             }
                           }}
-                          src={getAudioUrl(selectedReciter, activeAudioSurah, surahs.find(s=>s.number===activeAudioSurah)?.name || '')}
+                          src={activeAudioSurah ? getAudioUrl(selectedReciter, activeAudioSurah, surahs.find(s=>s.number===activeAudioSurah)?.name || '') : undefined}
                         >
                           متصفحك لا يدعم تشغيل الصوت.
                         </audio>
@@ -2039,9 +1809,9 @@ export default function Home() {
 
                         <audio
                           ref={interactiveAudioRef}
-                          src={interactiveAyahs[currentAyahIndex]?.audio || ''}
+                          src={interactiveAyahs[currentAyahIndex]?.audio}
                           onEnded={handleInteractiveEnded}
-                          onPause={() => setIsPlayingInteractive(false)}
+                          onPause={event => { if (!event.currentTarget.ended && interactiveAyahs.length) setIsPlayingInteractive(false); }}
                           onPlay={() => setIsPlayingInteractive(true)}
                           className="hidden"
                         />
@@ -2111,7 +1881,7 @@ export default function Home() {
                     </div>
                   )}
                   {/* استثناء الفاتحة والتوبة من البسملة */}
-                  {ayah.numberInSurah === 1 && ayah.surah.number !== 1 && ayah.surah.number !== 9 && (
+                  {hasOpening(ayah) && (
                     <div className="block text-center text-xl md:text-2xl font-bold mb-6 text-emerald-700 dark:text-emerald-500 font-quran">
                       بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ
                     </div>
@@ -2119,9 +1889,9 @@ export default function Home() {
                   
                   <span className="quran-text font-quran text-2xl md:text-3xl leading-loose text-gray-900 dark:text-gray-100 cursor-pointer transition hover:text-emerald-700 dark:hover:text-emerald-400"
                         onClick={() => {
-                          setExpandedTafsir(prev => ({...prev, [ayah.number]: !prev[ayah.number]}));
+                          toggleTafsir(ayah.number);
                         }}>
-                    {ayah.text.replace('بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ', '').replace(/۞/g, '').replace(/۩/g, '').trim()} 
+                    {verseText(ayah)}
                     <span className="ayah-number mx-1 text-emerald-600 dark:text-emerald-400 select-none">
                       ﴿{ayah.numberInSurah}﴾
                     </span>
@@ -2215,6 +1985,19 @@ export default function Home() {
             </div>
 
         </div>
+      {sharingAyah && (
+        <div style={{ position: 'absolute', top: '-9999px', left: '-9999px' }}>
+          <div ref={sharingRef} style={{background: 'linear-gradient(135deg, #ecfdf5, white)', color:'#111827', borderColor:'#d1fae5', boxShadow:'0 25px 50px -12px rgba(0,0,0,0.25)'}} className="w-[600px] p-10 bg-gradient-to-br from-emerald-50 to-white text-center rounded-[3rem] shadow-2xl border-4 border-emerald-100 flex flex-col items-center justify-center" dir="rtl">
+            <h2 style={{color:"#065f46"}} className="text-2xl font-bold text-emerald-800 mb-6 font-sans">سورة {sharingAyah.surah.name.replace('سُورَةُ ', '')} - آية {sharingAyah.numberInSurah}</h2>
+            <p style={{color:"#111827"}} className="text-4xl font-quran text-gray-900 leading-loose mb-8">﴿ {verseText(sharingAyah)} ﴾</p>
+            <div style={{backgroundColor:"#a7f3d0"}} className="w-full h-px bg-emerald-200 mb-8"></div>
+            <p style={{color:"#374151"}} className="text-xl text-gray-700 leading-relaxed font-sans mb-8">&quot;{sharingAyah.tafsir}&quot;</p>
+            <div style={{borderColor:"#d1fae5"}} className="mt-4 pt-4 border-t border-emerald-100 w-full">
+              <p style={{color:"#059669"}} className="text-emerald-600 font-bold text-sm">تم الإنشاء بواسطة تطبيق تفيُّؤ 🌿</p>
+            </div>
+          </div>
+        </div>
+      )}
       </main>
     );
   }
@@ -2471,7 +2254,7 @@ export default function Home() {
   // قسم الأذكار والأدعية - عرض أذكار فئة محددة
   // --------------------------------------------------------
   if (activeSection === 'adhkar' && selectedAdhkarCategory) {
-    const categoryData = adhkarData.find((c: any) => c.category === selectedAdhkarCategory);
+    const categoryData = adhkarData.find((c) => c.category === selectedAdhkarCategory);
     return (
       <main className={`p-4 md:p-8 min-h-screen text-right bg-emerald-50 dark:bg-gray-900 dark:text-gray-100 ${theme === 'dark' ? 'dark' : ''} ${theme === 'sepia' ? 'theme-sepia' : ''}`}  dir="rtl">
         <div className="max-w-3xl mx-auto">
@@ -2495,7 +2278,7 @@ export default function Home() {
           </h2>
 
           <div className="space-y-5">
-            {categoryData?.array.map((item: any, idx: number) => {
+            {categoryData?.array.map((item, idx: number) => {
               const key = `${selectedAdhkarCategory}-${item.id}`;
               const remaining = adhkarCounts[key] ?? item.count ?? 1;
               const done = remaining <= 0;
@@ -2559,7 +2342,7 @@ export default function Home() {
             </div>
           ) : (
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-              {adhkarData.map((cat: any, idx: number) => (
+              {adhkarData.map((cat, idx: number) => (
                 <button
                   key={idx}
                   onClick={() => selectAdhkarCategory(cat.category)}
@@ -2657,7 +2440,7 @@ export default function Home() {
   // --------------------------------------------------------
   if (activeSection === 'fatawa') {
     if (selectedFatawaCategory) {
-      const categoryData = fatawaData.find((c: any) => c.category === selectedFatawaCategory);
+      const categoryData = fatawaData.find((c) => c.category === selectedFatawaCategory);
       return (
         <main className={`p-4 md:p-8 min-h-screen text-right bg-sky-50 dark:bg-gray-900 dark:text-gray-100 ${theme === 'dark' ? 'dark' : ''} ${theme === 'sepia' ? 'theme-sepia' : ''}`}  dir="rtl">
           <div className="max-w-4xl mx-auto">
@@ -2681,7 +2464,7 @@ export default function Home() {
             </h2>
 
             <div className="space-y-4">
-              {categoryData?.items?.map((item: any, idx: number) => (
+              {categoryData?.items?.map((item, idx: number) => (
                 <div key={idx} className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden shadow-sm transition hover:shadow-md">
                   <button
                     onClick={() => setExpandedFatawa(prev => ({ ...prev, [idx]: !prev[idx] }))}
@@ -2729,7 +2512,7 @@ export default function Home() {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {fatawaData.map((cat: any, idx: number) => (
+              {fatawaData.map((cat, idx: number) => (
                 <button
                   key={idx}
                   onClick={() => setSelectedFatawaCategory(cat.category)}
@@ -2808,7 +2591,7 @@ export default function Home() {
   // --------------------------------------------------------
   if (activeSection === 'learn') {
     if (selectedLearnCategory) {
-      const categoryData = learnData.find((c: any) => c.category === selectedLearnCategory);
+      const categoryData = learnData.find((c) => c.category === selectedLearnCategory);
       return (
         <main className={`p-4 md:p-8 min-h-screen text-right bg-fuchsia-50 dark:bg-gray-900 dark:text-gray-100 ${theme === 'dark' ? 'dark' : ''} ${theme === 'sepia' ? 'theme-sepia' : ''}`}  dir="rtl">
           <div className="max-w-4xl mx-auto">
@@ -2831,7 +2614,7 @@ export default function Home() {
                 {selectedLearnCategory}
               </h2>
               <div className="grid gap-6">
-                {categoryData?.items.map((item: any, idx: number) => (
+                {categoryData?.items.map((item, idx: number) => (
                   <div key={idx} className="bg-fuchsia-50/50 dark:bg-gray-700/50 rounded-xl p-5 border border-fuchsia-100 dark:border-gray-600">
                     <h3 className="text-xl font-bold text-fuchsia-800 dark:text-fuchsia-300 mb-3">{item.title}</h3>
                     <p className="text-gray-700 dark:text-gray-300 leading-relaxed text-lg">{item.content}</p>
@@ -2913,7 +2696,7 @@ export default function Home() {
 
           <div className="space-y-12 pb-20 relative">
 
-            {seerahData.map((stage, index) => (
+            {seerahData.map((stage) => (
               <div key={stage.id} className="relative z-10">
                 
                 <div className="flex flex-col lg:flex-row items-center justify-center mb-6">
@@ -2951,7 +2734,7 @@ export default function Home() {
   // --------------------------------------------------------
   // تصفية السور المطابقة لاسم البحث محلياً
   const qNormalized = normalizeArabicText(searchQuery.trim());
-  const surahMatches = qNormalized.length > 0 ? surahs.filter((s: any) =>
+  const surahMatches = qNormalized.length > 0 ? surahs.filter((s) =>
     normalizeArabicText(s.name).includes(qNormalized) || 
     normalizeArabicText(s.name.replace('سُورَةُ ', '')).includes(qNormalized) || 
     (s.englishName && s.englishName.toLowerCase().includes(searchQuery.trim().toLowerCase()))
@@ -3021,7 +2804,7 @@ export default function Home() {
             <div className="mt-4 bg-emerald-50 dark:bg-gray-800 border border-emerald-200 dark:border-emerald-700 rounded-xl p-4">
               <p className="text-sm font-bold text-emerald-700 dark:text-emerald-400 mb-3">📖 السور المطابقة ({surahMatches.length}):</p>
               <div className="flex flex-wrap gap-2">
-                {surahMatches.map((s: any) => (
+                {surahMatches.map((s) => (
                   <button key={s.number} onClick={() => setSelectedSurah(s)}
                     className="bg-white dark:bg-gray-700 hover:bg-emerald-100 dark:hover:bg-gray-600 border border-emerald-200 dark:border-emerald-600 text-emerald-800 dark:text-emerald-300 px-4 py-2 rounded-lg font-bold transition text-sm">
                     سورة {s.name.replace('سُورَةُ ', '')} ({s.numberOfAyahs} آية)
@@ -3046,7 +2829,7 @@ export default function Home() {
                 <div className="bg-emerald-50 dark:bg-gray-800 border border-emerald-200 dark:border-emerald-700 rounded-xl p-4">
                   <p className="text-sm font-bold text-emerald-700 dark:text-emerald-400 mb-3">📖 السور المطابقة ({surahMatches.length}):</p>
                   <div className="flex flex-wrap gap-2">
-                    {surahMatches.map((s: any) => (
+                    {surahMatches.map((s) => (
                       <button key={s.number} onClick={() => setSelectedSurah(s)}
                         className="bg-white dark:bg-gray-700 hover:bg-emerald-100 dark:hover:bg-gray-600 border border-emerald-200 dark:border-emerald-600 text-emerald-800 dark:text-emerald-300 px-4 py-2 rounded-lg font-bold transition text-sm">
                         سورة {s.name.replace('سُورَةُ ', '')}
@@ -3065,7 +2848,7 @@ export default function Home() {
                   <p className="text-center text-gray-600 dark:text-gray-300 font-bold">
                     نتائج الآيات: {searchResults.length}
                   </p>
-                  {searchResults.map((match: any, idx: number) => (
+                  {searchResults.map((match, idx: number) => (
                     <div
                       key={idx}
                       className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 p-5 rounded-xl shadow-sm hover:shadow-md transition"
@@ -3117,7 +2900,7 @@ export default function Home() {
           </div>
 
           <div className="divide-y divide-emerald-50 dark:divide-gray-700 max-h-[80vh] overflow-y-auto custom-scrollbar">
-            {surahs.map((surah: any) => (
+            {surahs.map((surah) => (
               <div key={surah.number} className="flex flex-col md:flex-row items-center p-4 hover:bg-emerald-50/50 dark:hover:bg-gray-700/50 transition duration-200 group">
                 
                 {/* Surah Info */}
@@ -3223,19 +3006,6 @@ export default function Home() {
         </div>
       )}
 
-      {sharingAyah && (
-        <div style={{ position: 'absolute', top: '-9999px', left: '-9999px' }}>
-          <div ref={sharingRef} className="w-[600px] p-10 bg-gradient-to-br from-emerald-50 to-white text-center rounded-[3rem] shadow-2xl border-4 border-emerald-100 flex flex-col items-center justify-center" dir="rtl">
-            <h2 className="text-2xl font-bold text-emerald-800 mb-6 font-sans">سورة {sharingAyah.surah?.name || ''} - آية {sharingAyah.numberInSurah}</h2>
-            <p className="text-4xl font-quran text-gray-900 leading-loose mb-8">﴿ {sharingAyah.text.replace('بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ', '')} ﴾</p>
-            <div className="w-full h-px bg-emerald-200 mb-8"></div>
-            <p className="text-xl text-gray-700 leading-relaxed font-sans mb-8">"{sharingAyah.tafsir}"</p>
-            <div className="mt-4 pt-4 border-t border-emerald-100 w-full">
-              <p className="text-emerald-600 font-bold text-sm">تم الإنشاء بواسطة تطبيق تفيُّؤ 🌿</p>
-            </div>
-          </div>
-        </div>
-      )}
       </main>
   );
 }

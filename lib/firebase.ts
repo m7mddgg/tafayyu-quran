@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
-import { getMessaging, getToken, onMessage, isSupported } from "firebase/messaging";
+import { getMessaging, getToken, onMessage, isSupported, type MessagePayload } from "firebase/messaging";
 import { getFirestore } from "firebase/firestore";
 
 const firebaseConfig = {
@@ -24,13 +24,12 @@ export const requestForToken = async () => {
       return null;
     }
 
+    if (Notification.permission === 'denied') return null;
     const messaging = getMessaging(app);
-    // VAPID key is usually required for production. Without it, FCM might try to use the default sender ID.
-    // If it fails, the user needs to provide a vapidKey from Firebase Console -> Project Settings -> Cloud Messaging -> Web configuration.
-    const currentToken = await getToken(messaging);
-    
+    const currentToken = await getToken(messaging, {
+      vapidKey: process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY || undefined,
+    });
     if (currentToken) {
-      console.log('FCM Token:', currentToken);
       return currentToken;
     } else {
       console.log('No registration token available. Request permission to generate one.');
@@ -42,17 +41,16 @@ export const requestForToken = async () => {
   }
 };
 
-export const onMessageListener = () =>
-  new Promise((resolve) => {
-    isSupported().then((supported) => {
-      if (supported) {
-        const messaging = getMessaging(app);
-        onMessage(messaging, (payload) => {
-          console.log("Foreground message received:", payload);
-          resolve(payload);
-        });
-      }
-    });
-  });
+export function onMessageListener(receive: (message: MessagePayload) => void) {
+  let active = true;
+  let unsubscribe: (() => void) | undefined;
+  isSupported().then(supported => {
+    if (active && supported) unsubscribe = onMessage(getMessaging(app), receive);
+  }).catch(error => console.warn('Messaging unavailable', error));
+  return () => {
+    active = false;
+    unsubscribe?.();
+  };
+}
 
 export default app;
