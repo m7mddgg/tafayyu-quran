@@ -1,0 +1,26 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /readingProgress/{uid} {
+      function owner() {
+        return request.auth != null && request.auth.uid == uid;
+      }
+      function validBackup() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['format', 'savedAt', 'progress'])
+          && d.format == 'tafayyu-1'
+          && d.savedAt is string && d.savedAt.size() <= 32
+          && d.progress is map
+          && d.progress.keys().hasOnly([
+            'readPages', 'hifzPages', 'khatmahGoal', 'hifzGoal',
+            'khatmahStartDate', 'hifzStartDate', 'quran_saved_page', 'reading_history'
+          ]);
+      }
+      allow get: if owner();
+      allow create, update: if owner() && validBackup();
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
